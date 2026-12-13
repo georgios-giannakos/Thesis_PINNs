@@ -1,0 +1,32 @@
+{
+  "key": "M07b",
+  "index": 22,
+  "path": "models/Wall/M07b",
+  "source": "giannakos/old/0012_0deg/ke_wf/ree7_22E",
+  "entry": "airfoil_ke_wf.py",
+  "group": "Wall",
+  "title": "22E · ten million",
+  "previous": "models/Wall/M06e",
+  "reason": "Transfer the 22E formulation to a tenfold increase in Reynolds number. Fixed geometric distances correspond to different wall coordinates as viscosity changes.",
+  "reynolds": 10000000,
+  "force": {
+    "CD_pressure_polygon": 0.005436726939657816,
+    "CL_pressure_polygon": 0.00010065761677712642,
+    "speed_rms": 0.25148719549179077,
+    "nonfinite": 0,
+    "step_from_path": null,
+    "p_inf_upstream_mean": null
+  },
+  "history": null,
+  "source_hashes": {
+    "airfoil_ke_wf.py": "a95139053c6b69df68ee5aaa966baa233e0d567a038cdd9bc5146bd77b60c4cc",
+    "custom_aggregator.py": "857406fd10f5b5eda18d2f13012cdaf9edeb79a9f209f21dde951191c256b39c",
+    "custom_airfoil_geometry.py": "5b0cab3b225eb6543413cf42b3d576b62e9bbdc5fc7f3283704fe309ad0c5613",
+    "custom_k_ep_ls.py": "858bf9c9a4fbfaae1408b0845fa7970849eca7c97f20f53dc334004248cb5415",
+    "conf/config.yaml": "a9c7715a52a2e8a857bf86758bf412da34ee3383c0ff6a4e7053f0a3b7706d04",
+    "conf/loss/custom-aggregator.yaml": "552cf142817688ba4eb88dc8ea00b01866b1f19a69393e49e9b56e43effcd481"
+  },
+  "snapshot": "outputs/airfoil_ke_wf/network_checkpoint/inferencers/near_field_1.vtp",
+  "loss_rows": 209,
+  "monitors": 0
+}

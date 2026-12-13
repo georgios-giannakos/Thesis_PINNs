@@ -1,0 +1,41 @@
+defaults:
+  - physicsnemo_default
+  - optimizer: bfgs          # Αλλάζουμε τον optimizer
+  - scheduler: tf_exponential_lr
+  - loss: custom-aggregator
+  - _self_
+
+arch:
+  fully_connected:
+    arch_type: fully_connected
+    layer_size: 512
+    nr_layers: 6
+    skip_connections: false
+    activation_fn: silu
+    adaptive_activations: false
+    weight_norm: true
+
+optimizer:
+  lr: 1.0                     # O L-BFGS δουλεύει καλύτερα με learning rate 1.0 (το ρυθμίζει εσωτερικά)
+  max_iter: 10000              # Τα 2000 εσωτερικά iterations (closures) ανά step
+    #  line_search_fn: 'strong_wolfe'
+  history_size: 20
+
+scheduler:
+  decay_rate: 1.0                    # Βάζουμε 1.0 ώστε το learning rate να παραμένει σταθερό
+  decay_steps: 10000
+
+training:
+  rec_results_freq: 1000
+  rec_constraint_freq: 10000
+  max_steps: 201000
+
+batch_size:
+  inlet: 640
+  outlet: 640
+  top_bot: 640
+  airfoil: 512
+  interior_far_field: 3000
+  interior_near_field: 3500
+
+cuda_graphs: False

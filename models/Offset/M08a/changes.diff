@@ -1,0 +1,1424 @@
+--- M06b/airfoil_ke_wf.py
++++ M08a/airfoil_ke_wf.py
+@@ -1,493 +1,403 @@
+ # SPDX-FileCopyrightText: Copyright (c) 2023 - 2024 NVIDIA CORPORATION & AFFILIATES.
+-# SPDX-FileCopyrightText: All rights reserved.
+ # SPDX-License-Identifier: Apache-2.0
+-#
+-# Licensed under the Apache License, Version 2.0 (the "License");
+-# you may not use this file except in compliance with the License.
+-# You may obtain a copy of the License at
+-#
+-#     http://www.apache.org/licenses/LICENSE-2.0
+-#
+-# Unless required by applicable law or agreed to in writing, software
+-# distributed under the License is distributed on an "AS IS" BASIS,
+-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+-# See the License for the specific language governing permissions and
+-# limitations under the License.
+-
+-import torch
+-import math
++
++"""PINN solver for a 2D airfoil using the standard k-epsilon model.
++
++The Launder-Spalding wall relations are enforced at points displaced from the
++airfoil by delta_y into the fluid. The interior PDE losses are suppressed within
++the same wall distance, as required by a wall-function formulation.
++"""
++
+ import numpy as np
+-from sympy import Symbol, Or, Max, Min, exp, log, Number, sqrt
++from sympy import Eq, Function, Max, Min, Symbol, exp, log, sqrt
++
+ import physicsnemo.sym
++from physicsnemo.sym.domain import Domain
++from physicsnemo.sym.domain.constraint import (
++    PointwiseBoundaryConstraint,
++    PointwiseConstraint,
++    PointwiseInteriorConstraint,
++)
++from physicsnemo.sym.domain.inferencer import PointwiseInferencer
++from physicsnemo.sym.geometry.parameterization import Parameter, Parameterization
++from physicsnemo.sym.geometry.primitives_2d import Line, Rectangle
++from physicsnemo.sym.hydra import PhysicsNeMoConfig, instantiate_arch
+ from physicsnemo.sym.key import Key
+ from physicsnemo.sym.node import Node
+-from physicsnemo.sym.hydra import instantiate_arch, PhysicsNeMoConfig
+ from physicsnemo.sym.solver import Solver
+-from physicsnemo.sym.domain import Domain
+-from physicsnemo.sym.geometry.primitives_2d import Line, Channel2D
+-from physicsnemo.sym.domain.constraint import (
+-    PointwiseBoundaryConstraint,
+-    PointwiseInteriorConstraint,
+-)
+-from physicsnemo.sym.geometry import Parameterization, Parameter
+-from physicsnemo.sym.domain.inferencer import PointwiseInferencer
+-from physicsnemo.sym.utils.io import InferencerPlotter
+ 
+ from custom_airfoil_geometry import AirfoilInChannel
+-
+-# Importing the Standard Wall Function class alongside the initialization and base k-epsilon PDEs
+-from custom_k_ep_ls import kEpsilonInit, kEpsilon, kEpsilonLSWF
+-
+-class NormalDistanceEvaluator(torch.nn.Module):
+-    def __init__(self, dy):
+-        super().__init__()
+-        self.dy = dy
+-            
+-    def forward(self, invar):
+-        return {"normal_distance": torch.full_like(invar["x"], self.dy)}
+-
+-
+-def calculate_delta_y(u_inf: float, chord: float, nu: float, target_y_plus: float = 30.0, thickness_ratio: float = 0.12) -> float:
++from custom_k_ep_ls import kEpsilon, kEpsilonLSWF
++
++
++C_MU = 0.09
++TURBULENCE_INTENSITY = 1.0e-3
++TURBULENT_VISCOSITY_RATIO = 10.0
++
++
++def calculate_delta_y(
++    u_inf: float,
++    chord: float,
++    nu: float,
++    target_y_plus: float = 80.0,
++    thickness_ratio: float = 0.12,
++) -> float:
++    """Estimate one constant first-cell wall distance for a target mean y+.
++
++    This uses a flat-plate average skin-friction correlation with an airfoil
++    form-factor correction. It is a global estimate; local y+ will vary along
++    the airfoil and should be checked after training.
+     """
+-    Calculates the physical wall distance (Delta Y) required to hit a target y+
+-    using empirical skin friction relationships for flat plates and the Hoerner form factor.
+-    """
+-    reynolds = (u_inf * chord) / nu
+-    
+-    # 1. Evaluate Flat Plate Skin Friction Coefficient (Cf)
+-    if reynolds < 5e5:
+-        # Laminar (Blasius)
+-        cf_flat = 1.328 / math.sqrt(reynolds)
+-    elif 5e5 <= reynolds <= 1e7:
+-        # Transitional (Mixed Laminar/Turbulent)
+-        cf_flat = (0.074 / (reynolds ** 0.2)) - (1742.0 / reynolds)
++    if u_inf <= 0.0 or chord <= 0.0 or nu <= 0.0 or target_y_plus <= 0.0:
++        raise ValueError("u_inf, chord, nu, and target_y_plus must be positive")
++
++    reynolds = u_inf * chord / nu
++    if reynolds < 5.0e5:
++        cf_flat_plate = 1.328 / np.sqrt(reynolds)
++    elif reynolds <= 1.0e7:
++        cf_flat_plate = 0.074 / reynolds**0.2 - 1742.0 / reynolds
+     else:
+-        # Fully Turbulent (Schlichting Log-Law)
+-        cf_flat = 0.455 / (math.log10(reynolds) ** 2.58)
+-        
+-    # 2. Apply Hoerner Form Factor for Airfoil Geometry
+-    form_factor = 1.0 + 2.0 * thickness_ratio + 60.0 * (thickness_ratio ** 4)
+-    cf_airfoil = cf_flat * form_factor
+-    
+-    # 3. Calculate Friction Velocity (u_tau)
+-    u_tau_approx = u_inf * math.sqrt(cf_airfoil / 2.0)
+-    
+-    # 4. Calculate required physical distance (Delta y)
+-    delta_y = (target_y_plus * nu) / u_tau_approx
+-    
+-    return float(delta_y)
+-
++        cf_flat_plate = 0.455 / (np.log10(reynolds) ** 2.58)
++
++    form_factor = 1.0 + 2.0 * thickness_ratio + 60.0 * thickness_ratio**4
++    cf_airfoil = cf_flat_plate * form_factor
++    u_tau_est = u_inf * np.sqrt(cf_airfoil / 2.0)
++    if not np.isfinite(u_tau_est) or u_tau_est <= 0.0:
++        raise ValueError("Could not estimate a positive friction velocity")
++
++    return float(target_y_plus * nu / u_tau_est)
++
++
++def _add_zero_equation_constraint(
++    domain,
++    nodes,
++    geometry,
++    name,
++    batch_size,
++    lambda_weighting=None,
++    parameterization=None,
++    sdf_wall_distance=None,
++):
++    """Add a steady k-epsilon PDE constraint to an interior geometry."""
++    x, y = Symbol("x"), Symbol("y")
++    outvar = {
++        "continuity": 0.0,
++        "momentum_x": 0.0,
++        "momentum_y": 0.0,
++        "k_equation": 0.0,
++        "ep_equation": 0.0,
++    }
++    kwargs = {}
++    if lambda_weighting is not None:
++        kwargs["lambda_weighting"] = lambda_weighting
++    if parameterization is not None:
++        kwargs["parameterization"] = parameterization
++    if sdf_wall_distance is not None:
++        kwargs["lambda_weighting"] = {
++            key: Max(Symbol("sdf") - sdf_wall_distance, 0.0)
++            for key in outvar
++        }
++
++    constraint = PointwiseInteriorConstraint(
++        nodes=nodes,
++        geometry=geometry,
++        outvar=outvar,
++        batch_size=batch_size,
++        **kwargs,
++    )
++    domain.add_constraint(constraint, name)
+ 
+ 
+ @physicsnemo.sym.main(config_path="conf", config_name="config")
+ def run(cfg: PhysicsNeMoConfig) -> None:
+-    ##########
+-    # Geometry
+-    ##########
+-
+-    x, y = Symbol("x"), Symbol("y")  # Physical coordinates
+-
+-    # A range of min/max values for the airfoil parameters
+-    # fmt: off
+-    parameterization = Parameterization({
+-        Parameter("alpha"): (0.0, 0.0),       # Angle of attack, in radians
+-        Parameter("camber"): (0.0, 0.0),      # Airfoil camber, as a fraction of chord
+-        Parameter("thickness"): (0.12, 0.12), # Airfoil thickness, as a fraction of chord
+-    })
+-    # fmt: on
+-
+-    channel_length = 15.0 / 2
+-    channel_height = 10.0 / 2
+-    x_fraction = 0.3
+-
+-    channel = Channel2D(
+-        (-channel_length * x_fraction, -channel_height / 2),
+-        (channel_length * (1 - x_fraction), channel_height / 2),
+-    )
+-    inlet_geom = Line(
+-        (-channel_length * x_fraction, -channel_height / 2),
+-        (-channel_length * x_fraction, channel_height / 2),
+-        normal=1,
+-    )
+-    outlet_geom = Line(
+-        (channel_length * (1 - x_fraction), -channel_height / 2),
+-        (channel_length * (1 - x_fraction), channel_height / 2),
+-        normal=1,
+-    )
+-
+-    near_field_channel_length = 1.6
+-    near_field_channel_height = 1.0
+-    x_fraction_near_field = 0.2
+-    volume_near_field = AirfoilInChannel(
+-        x_min=-near_field_channel_length * x_fraction_near_field,
+-        y_min=-near_field_channel_height / 2,
+-        x_max=near_field_channel_length * (1 - x_fraction_near_field),
+-        y_max=near_field_channel_height / 2,
++    # Flow and geometry parameters. The airfoil chord is 1 m.
++    u_inf = 1.0
++    chord = 1.0
++    reynolds = 1.0e6
++    nu = u_inf * chord / reynolds
++    rho = 1.0
++    target_y_plus = 80.0
++    delta_y = calculate_delta_y(
++        u_inf=u_inf,
++        chord=chord,
++        nu=nu,
++        target_y_plus=target_y_plus,
++        thickness_ratio=0.12,
++    )
++
++    # Parameter values are fixed for this run but remain explicit network inputs.
++    parameterization = Parameterization(
++        {
++            Parameter("alpha"): (0.0, 0.0),
++            Parameter("camber"): (0.0, 0.0),
++            Parameter("thickness"): (0.12, 0.12),
++        }
++    )
++
++    # Full far-field dimensions: length 7.5 m and height 5 m.
++    x_min, x_max = -2.5, 5.0
++    y_min, y_max = -2.5, 2.5
++
++    # Near-field box: length 1.6 m, height 1.0 m, enclosing the airfoil.
++    near_x_min, near_x_max = -0.2, 1.4
++    near_y_min, near_y_max = -0.5, 0.5
++
++    # Fine sampling box used for output/inference around the airfoil.
++    custom_x_min, custom_x_max = -0.1, 1.1
++    custom_y_min, custom_y_max = -0.2, 0.2
++
++    full_geometry = AirfoilInChannel(
++        x_min=x_min,
++        x_max=x_max,
++        y_min=y_min,
++        y_max=y_max,
+         params=parameterization,
+         include_channel_boundary=False,
+-    )
+-
+-    custom_channel_length = 1.2
+-    custom_channel_height = 0.4
+-    x_fraction_custom = 0.2  # Το αφήνουμε 0.2 για να έχει 20% του μήκους μπροστά από την αεροτομή
+-
+-    volume_custom_field = AirfoilInChannel(
+-        x_min=-custom_channel_length * x_fraction_custom,
+-        y_min=-custom_channel_height / 2,
+-        x_max=custom_channel_length * (1 - x_fraction_custom),
+-        y_max=custom_channel_height / 2,
++        chord=chord,
++    )
++    near_geometry = AirfoilInChannel(
++        x_min=near_x_min,
++        x_max=near_x_max,
++        y_min=near_y_min,
++        y_max=near_y_max,
+         params=parameterization,
+         include_channel_boundary=False,
+-    )
+-
+-    ###########
+-    # Equations
+-    ###########
+-    u_inlet = 1.0
+-    chord = 1.0
+-    reynolds_number = 1e6 # Will scale from 1e6 to 1e7 for <1e6, seperation bubbles and transitional detatchments dont work with y+ > 1
+-    nu = u_inlet * chord / reynolds_number  # Kinematic viscosity
+-
+-    # Initialize the RANS k-epsilon models, including the Wall Functions PDE
+-    k_ep_init = kEpsilonInit(nu=nu, rho=1.0)
+-    k_ep_model = kEpsilon(nu=nu, rho=1.0)
+-    k_ep_wf = kEpsilonLSWF(nu=nu, rho=1.0)
+-
+-
+-    # 1. Calculate required physical distance for y+ = 30
+-    delta_y = calculate_delta_y(u_inlet, chord, nu, target_y_plus=80.0, thickness_ratio=0.12)
+-    print(f"Computed Target Delta_Y for Wall Functions (Re={reynolds_number:e}): {delta_y:e} m")
+-
+-    ###########
+-    # Networks
+-    ###########
+-    # Decoupled architecture: Separate networks for velocity, pressure, turbulence, and friction velocity.
+-    input_keys_list = [Key("x"), Key("y"), Key("alpha"), Key("camber"), Key("thickness")]
++        chord=chord,
++    )
++    custom_geometry = AirfoilInChannel(
++        x_min=custom_x_min,
++        x_max=custom_x_max,
++        y_min=custom_y_min,
++        y_max=custom_y_max,
++        params=parameterization,
++        include_channel_boundary=False,
++        chord=chord,
++    )
++
++    # The near-field box contains the whole airfoil. Partition the remaining
++    # fluid domain into four ordinary rectangles so criteria filtering is not
++    # delegated to AirfoilInChannel.sample_interior().
++    far_geometries = [
++        Rectangle((x_min, y_min), (near_x_min, y_max)),
++        Rectangle((near_x_max, y_min), (x_max, y_max)),
++        Rectangle((near_x_min, near_y_max), (near_x_max, y_max)),
++        Rectangle((near_x_min, y_min), (near_x_max, near_y_min)),
++    ]
++
++    inlet_geometry = Line((x_min, y_min), (x_min, y_max), normal=1)
++    outlet_geometry = Line((x_max, y_min), (x_max, y_max), normal=1)
++
++    k_inlet = 1.5 * (u_inf * TURBULENCE_INTENSITY) ** 2
++    ep_inlet = C_MU * k_inlet**2 / (TURBULENT_VISCOSITY_RATIO * nu)
++
++    k_ep_model = kEpsilon(nu=nu, rho=rho)
++    k_ep_wf = kEpsilonLSWF(nu=nu, rho=rho)
+ 
+     flow_net = instantiate_arch(
+-        input_keys=input_keys_list,
++        input_keys=[Key("x"), Key("y"), Key("alpha"), Key("camber"), Key("thickness")],
+         output_keys=[Key("u"), Key("v")],
++        frequencies=("axis", [i / 2.0 for i in range(8)]),
++        frequencies_params=("axis", [i / 2.0 for i in range(8)]),
+         cfg=cfg.arch.fourier,
+     )
+-    p_net = instantiate_arch(
+-        input_keys=input_keys_list,
++    pressure_net = instantiate_arch(
++        input_keys=[Key("x"), Key("y")],
+         output_keys=[Key("p")],
+         cfg=cfg.arch.fully_connected,
+     )
+     k_net = instantiate_arch(
+-        input_keys=input_keys_list,
++        input_keys=[Key("x"), Key("y"), Key("alpha"), Key("camber"), Key("thickness")],
+         output_keys=[Key("k_star")],
++        frequencies=("axis", [i / 2.0 for i in range(8)]),
++        frequencies_params=("axis", [i / 2.0 for i in range(8)]),
+         cfg=cfg.arch.fourier,
+     )
+     ep_net = instantiate_arch(
+-        input_keys=input_keys_list,
++        input_keys=[Key("x"), Key("y"), Key("alpha"), Key("camber"), Key("thickness")],
+         output_keys=[Key("ep_star")],
++        frequencies=("axis", [i / 2.0 for i in range(8)]),
++        frequencies_params=("axis", [i / 2.0 for i in range(8)]),
+         cfg=cfg.arch.fourier,
+     )
+ 
+-
+-    normal_dist_node = Node(
+-        inputs=["x"], 
+-        outputs=["normal_distance"], 
+-        evaluate=NormalDistanceEvaluator(delta_y), 
+-        name="normal_distance_node"
+-    )
+-    
+-
+-    #############
+-    # Nodes
+-    #############
+-    # Unroll the computational graph including all PDEs and positivity constraints.
+-    nodes: list = (
+-        k_ep_init.make_nodes()
+-        + k_ep_model.make_nodes()
++    x, y = Symbol("x"), Symbol("y")
++    k_positive = Min(log(1.0 + exp(Symbol("k_star"))), 20.0) + 1.0e-10
++    ep_positive = Min(log(1.0 + exp(Symbol("ep_star"))), 180.0) + 1.0e-10
++
++    nodes = (
++        k_ep_model.make_nodes()
+         + k_ep_wf.make_nodes()
+-        + [Node.from_sympy(Min(log(1 + exp(Symbol("k_star"))) + 1e-4, 20), "k")]
+-        + [Node.from_sympy(Min(log(1 + exp(Symbol("ep_star"))) + 1e-4, 180), "ep")]
++        + [Node.from_sympy(k_positive, "k")]
++        + [Node.from_sympy(ep_positive, "ep")]
++        + [Node.from_sympy(C_MU**0.25 * sqrt(Symbol("k")), "u_tau")]
+         + [flow_net.make_node(name="flow_network")]
+-        + [p_net.make_node(name="p_network")]
++        + [pressure_net.make_node(name="pressure_network")]
+         + [k_net.make_node(name="k_network")]
+         + [ep_net.make_node(name="ep_network")]
+-        + [Node.from_sympy((0.09**0.25) * sqrt(Max(Symbol("k"), 0.0)), "u_tau")]
+-        + [normal_dist_node]
+-        )
+-
+-    #############
+-    # Constraints
+-    #############
++    )
+ 
+     domain = Domain()
+ 
+-    # ==========================================
+-    # Calculate inlet freestream conditions for k and ep
+-    # Using Viscosity Ratio (R_T) approach for consistent physics across Reynolds numbers
+-    # ==========================================
+-    I = 0.001  # Turbulence Intensity of 0.1% (realistic for external flow/wind tunnels)
+-    R_T = 10.0 # Turbulent Viscosity Ratio (mu_t / mu). Best practice: 1 to 10
+-    C_mu = 0.09 # Empirical constant from the k-epsilon model
+-
+-    # 1. Calculate free-stream turbulent kinetic energy (k)
+-    k_inlet_val = 1.5 * (u_inlet * I) ** 2
+-
+-    # 2. Calculate free-stream dissipation rate (ep)
+-    ep_inlet_val = C_mu * (k_inlet_val ** 2) / (R_T * nu)
+-
+-    # Inlet
+-    inlet_bc = PointwiseBoundaryConstraint(
++    # Inlet values use one consistent free-stream turbulence specification.
++    inlet = PointwiseBoundaryConstraint(
+         nodes=nodes,
+-        geometry=inlet_geom,
+-        outvar={"u": u_inlet, "v": 0, "k": k_inlet_val, "ep": ep_inlet_val},
+-        lambda_weighting={"u": 10, "v": 10, "k": 1, "ep": 1},
++        geometry=inlet_geometry,
++        outvar={"u": u_inf, "v": 0.0, "k": k_inlet, "ep": ep_inlet},
+         batch_size=cfg.batch_size.inlet,
+         parameterization=parameterization,
+     )
+-    domain.add_constraint(inlet_bc, "inlet")
+-
+-    # Outlet
+-    outlet_bc = PointwiseBoundaryConstraint(
++    domain.add_constraint(inlet, "Inlet")
++
++    outlet = PointwiseBoundaryConstraint(
+         nodes=nodes,
+-        geometry=outlet_geom,
+-        outvar={"p": 0},
+-        lambda_weighting={"p": 10},
++        geometry=outlet_geometry,
++        outvar={"p": 0.0},
+         batch_size=cfg.batch_size.outlet,
+         parameterization=parameterization,
+     )
+-    domain.add_constraint(outlet_bc, "outlet")
+-
+-    # Freestream (channel top and bottom)
+-    top_bot_bc = PointwiseBoundaryConstraint(
++    domain.add_constraint(outlet, "Outlet")
++
++    # Top/bottom use symmetry/slip conditions: zero normal velocity and zero
++    # normal gradients of tangential velocity, pressure, k, and epsilon.
++    u_fun = Function("u")(x, y)
++    p_fun = Function("p")(x, y)
++    k_fun = Function("k")(x, y)
++    ep_fun = Function("ep")(x, y)
++    derivative_nodes = [
++        Node.from_sympy(u_fun.diff(y), "u_y_bc"),
++        Node.from_sympy(p_fun.diff(y), "p_y_bc"),
++        Node.from_sympy(k_fun.diff(y), "k_y_bc"),
++        Node.from_sympy(ep_fun.diff(y), "ep_y_bc"),
++    ]
++    boundary_nodes = nodes + derivative_nodes
++    top_bottom_outvar = {
++        "v": 0.0,
++        "u_y_bc": 0.0,
++        "p_y_bc": 0.0,
++        "k_y_bc": 0.0,
++        "ep_y_bc": 0.0,
++    }
++    top_bottom_weights = {key: 1.0 for key in top_bottom_outvar}
++
++    # PhysicsNeMo's 2D Line primitive is vertical-only. Select the horizontal
++    # channel edges from the original rectangle boundary using criteria instead.
++    top = PointwiseBoundaryConstraint(
++        nodes=boundary_nodes,
++        geometry=full_geometry.channel,
++        criteria=Eq(y, y_max),
++        outvar=top_bottom_outvar,
++        lambda_weighting=top_bottom_weights,
++        batch_size=cfg.batch_size.top_bot,
++        parameterization=parameterization,
++    )
++    bottom = PointwiseBoundaryConstraint(
++        nodes=boundary_nodes,
++        geometry=full_geometry.channel,
++        criteria=Eq(y, y_min),
++        outvar=top_bottom_outvar,
++        lambda_weighting=top_bottom_weights,
++        batch_size=cfg.batch_size.top_bot,
++        parameterization=parameterization,
++    )
++    domain.add_constraint(top, "Top")
++    domain.add_constraint(bottom, "Bottom")
++
++    # The wall-function points must be off-wall, not on the solid boundary.
++    wall_points = near_geometry.sample_boundary(
++        n_points=cfg.batch_size.airfoil,
++        rand_seed=23,
++        parameterization=parameterization,
++    )
++    wall_x = np.asarray(wall_points["x"], dtype=np.float32)
++    wall_y = np.asarray(wall_points["y"], dtype=np.float32)
++    # This geometry returns normal_x/normal_y pointing into the solid, so minus
++    # those normals shifts the coordinates delta_y into the fluid.
++    wall_nx = np.asarray(wall_points["normal_x"], dtype=np.float32)
++    wall_ny = np.asarray(wall_points["normal_y"], dtype=np.float32)
++    wall_invar = {
++        "x": wall_x - delta_y * wall_nx,
++        "y": wall_y - delta_y * wall_ny,
++        "normal_x": wall_nx,
++        "normal_y": wall_ny,
++        "normal_distance": np.full_like(wall_x, delta_y, dtype=np.float32),
++        "alpha": np.asarray(wall_points["alpha"], dtype=np.float32),
++        "camber": np.asarray(wall_points["camber"], dtype=np.float32),
++        "thickness": np.asarray(wall_points["thickness"], dtype=np.float32),
++    }
++    wall_outvar = {
++        "velocity_wall_normal_wf": np.zeros_like(wall_x),
++        "velocity_wall_parallel_wf": np.zeros_like(wall_x),
++        "k_wf": np.zeros_like(wall_x),
++        "ep_wf": np.zeros_like(wall_x),
++        "wall_shear_stress_x_wf": np.zeros_like(wall_x),
++        "wall_shear_stress_y_wf": np.zeros_like(wall_x),
++    }
++    wall_constraint = PointwiseConstraint.from_numpy(
+         nodes=nodes,
+-        geometry=channel,
+-        outvar={"u": u_inlet, "v": 0, "k": k_inlet_val, "ep": ep_inlet_val},
+-        batch_size=cfg.batch_size.top_bot,
+-        parameterization=parameterization,
+-    )
+-    domain.add_constraint(top_bot_bc, "top_bot")
+-
+-    # ==========================================
+-    # Wall Function Boundary Condition
+-    # ==========================================
+-      
+-    # 2. Create specific parameterization that tricks the PDE into evaluating at offset delta_y
+-    wf_parameterization = Parameterization({
+-        Parameter("alpha"): (0.0, 0.0),
+-        Parameter("camber"): (0.0, 0.0),
+-        Parameter("thickness"): (0.12, 0.12),
+-        Parameter("normal_distance"): (delta_y, delta_y),
+-    })
+-
+-    # 3. Apply Wall Functions to the Airfoil Surface
+-    airfoil_wf = PointwiseBoundaryConstraint(
++        invar=wall_invar,
++        outvar=wall_outvar,
++        batch_size=cfg.batch_size.airfoil,
++        lambda_weighting={
++            "velocity_wall_normal_wf": np.full_like(wall_x, 100.0),
++            "velocity_wall_parallel_wf": np.full_like(wall_x, 100.0),
++            # k_wf is retained for compatibility; in this formulation it is an
++            # algebraic identity and therefore is not an independent condition.
++            "k_wf": np.full_like(wall_x, 0.0),
++            "ep_wf": np.full_like(wall_x, 1.0),
++            "wall_shear_stress_x_wf": np.full_like(wall_x, 100.0),
++            "wall_shear_stress_y_wf": np.full_like(wall_x, 100.0),
++        },
++    )
++    domain.add_constraint(wall_constraint, "AirfoilWallFunction")
++
++    # Apply the equations over the near field while excluding the unresolved
++    # wall layer (sdf <= delta_y) through zero loss weights.
++    _add_zero_equation_constraint(
++        domain=domain,
+         nodes=nodes,
+-        geometry=volume_near_field,
+-        outvar={
+-            "velocity_wall_normal_wf": 0,
+-            "velocity_wall_parallel_wf": 0,
+-            "ep_wf": 0,
+-            "wall_shear_stress_x_wf": 0,
+-            "wall_shear_stress_y_wf": 0,
+-        },
+-        lambda_weighting={
+-            "velocity_wall_normal_wf": 100,
+-            "velocity_wall_parallel_wf": 100,
+-            "ep_wf": 1,
+-            "wall_shear_stress_x_wf": 100,
+-            "wall_shear_stress_y_wf": 100,
+-        },
+-        batch_size=cfg.batch_size.airfoil,
+-        parameterization=parameterization,
+-    )
+-    domain.add_constraint(airfoil_wf, "airfoil")
+-
+-    # Interior initialization constraint
+-    interior_init = PointwiseInteriorConstraint(
+-        nodes=nodes,
+-        geometry=volume_near_field,
+-        outvar={"u_init": 0, "v_init": 0, "p_init": 0, "k_init": 0, "ep_init": 0},
++        geometry=near_geometry,
++        name="InteriorNearField",
+         batch_size=cfg.batch_size.interior_near_field,
+         parameterization=parameterization,
+-    )
+-    domain.add_constraint(interior_init, "interior_init")
+-
+-    # Interior constraints for the far-field
+-    interior_far_field = PointwiseInteriorConstraint(
+-        nodes=nodes,
+-        geometry=channel,
+-        outvar={"continuity": 0, "momentum_x": 0, "momentum_y": 0, "k_equation": 0, "ep_equation": 0},
+-        batch_size=cfg.batch_size.interior_far_field,
+-        lambda_weighting={
+-            "continuity": 100,
+-            "momentum_x": 1000,
+-            "momentum_y": 1000,
+-            "k_equation": 10,
+-            "ep_equation": 1,
+-        },
+-        criteria=Or(
+-            x <= -near_field_channel_length * x_fraction_near_field,
+-            x >= near_field_channel_length * (1 - x_fraction_near_field),
+-            y <= -near_field_channel_height / 2,
+-            y >= near_field_channel_height / 2,
+-        ),
+-        parameterization=parameterization,
+-    )
+-    domain.add_constraint(interior_far_field, "interior_far_field")
+-
+-    # Interior constraints for the near-field
+-    interior_near_field = PointwiseInteriorConstraint(
+-        nodes=nodes,
+-        geometry=volume_near_field,
+-        outvar={"continuity": 0, "momentum_x": 0, "momentum_y": 0, "k_equation": 0, "ep_equation": 0},
+-        batch_size=cfg.batch_size.interior_near_field,
+-        lambda_weighting={
+-            "continuity": 100 * Max(Symbol("sdf"), 0),
+-            "momentum_x": 1000 * Max(Symbol("sdf"), 0),
+-            "momentum_y": 1000 * Max(Symbol("sdf"), 0),
+-            "k_equation": 10 * Max(Symbol("sdf"), 0),
+-            "ep_equation": 1 * Max(Symbol("sdf"), 0),
+-        },
+-        parameterization=parameterization,
+-    )
+-    domain.add_constraint(interior_near_field, "interior_near_field")
+-
+-    ##############
+-    # Inferencers
+-    ##############
+-    inferencer_id: int = 0
+-
+-    def add_inferencer(
+-        alpha_inference: float = 0.0,
+-        camber_inference: float = 0.0,
+-        thickness_inference: float = 0.12,
+-        n_interior_points: int = 20000,
+-        n_custom_points = 300000,
+-        n_boundary_points: int = 512,
+-    ) -> None:
+-        """
+-        Adds an inferencer to the domain.
+-        """
+-        nonlocal inferencer_id
+-
+-        parameterization = Parameterization(
+-            {
+-                Parameter("alpha"): (alpha_inference, alpha_inference),
+-                Parameter("camber"): (camber_inference, camber_inference),
+-                Parameter("thickness"): (thickness_inference, thickness_inference),
+-            }
+-        )
+-
+-        sample_near_field = volume_near_field.sample_interior(
+-            n_interior_points,
+-            rand_seed=inferencer_id,
++        sdf_wall_distance=delta_y,
++    )
++
++    far_batch = max(256, int(cfg.batch_size.interior_far_field / len(far_geometries)))
++    for i, far_geometry in enumerate(far_geometries):
++        _add_zero_equation_constraint(
++            domain=domain,
++            nodes=nodes,
++            geometry=far_geometry,
++            name=f"InteriorFarField_{i}",
++            batch_size=far_batch,
+             parameterization=parameterization,
+         )
+-        sample_boundary = volume_near_field.sample_boundary(
+-            n_boundary_points,
+-            rand_seed=inferencer_id,
+-            parameterization=parameterization,
+-        )
+-        sample_far_field = channel.sample_interior(
+-            n_interior_points,
+-            quasirandom=True,
+-            parameterization=parameterization,
+-        )
+-        
+-        sample_custom_field = volume_custom_field.sample_interior(
+-            n_custom_points,
+-            rand_seed=inferencer_id,
+-            parameterization=parameterization,
+-        )
+-        
+-
+-
+-        grid_inference = PointwiseInferencer(
++
++    # Fixed inference points are only for monitoring and output, not training.
++    inference_invar = custom_geometry.sample_interior(
++        n_points=5000,
++        rand_seed=123,
++        parameterization=parameterization,
++    )
++    domain.add_inferencer(
++        PointwiseInferencer(
+             nodes=nodes,
+-            invar={
+-                "x": sample_custom_field["x"],
+-                "y": sample_custom_field["y"],
+-                "alpha": alpha_inference * np.ones_like(sample_custom_field["y"]),
+-                "camber": camber_inference * np.ones_like(sample_custom_field["y"]),
+-                "thickness": thickness_inference * np.ones_like(sample_custom_field["y"]),
+-                "sdf": sample_custom_field["sdf"],
+-            },
+-            output_names=["u", "v", "p", "k", "ep", "u_tau","sdf"],
+-            batch_size=n_custom_points,
+-            plotter=InferencerPlotter(),
+-        )
+-        domain.add_inferencer(grid_inference, f"custom_tight_field_{inferencer_id + 1}")
+-
+-
+-        # Output names updated to record turbulent kinetics and friction velocity
+-        grid_inference = PointwiseInferencer(
+-            nodes=nodes,
+-            invar={
+-                "x": sample_near_field["x"],
+-                "y": sample_near_field["y"],
+-                "alpha": alpha_inference * np.ones_like(sample_near_field["y"]),
+-                "camber": camber_inference * np.ones_like(sample_near_field["y"]),
+-                "thickness": thickness_inference * np.ones_like(sample_near_field["y"]),
+-                "sdf": sample_near_field["sdf"], 
+-            },
+-            output_names=["u", "v", "p", "k", "ep", "u_tau","sdf"],
+-            batch_size=n_interior_points,
+-            plotter=InferencerPlotter(),
+-        )
+-        domain.add_inferencer(grid_inference, f"near_field_{inferencer_id + 1}")
+-
+-        grid_inference = PointwiseInferencer(
+-            nodes=nodes,
+-            invar={
+-                "x": sample_boundary["x"],
+-                "y": sample_boundary["y"],          
+-                "normal_x": sample_boundary["normal_x"], 
+-                "normal_y": sample_boundary["normal_y"], 
+-                "alpha": alpha_inference * np.ones_like(sample_boundary["y"]),
+-                "camber": camber_inference * np.ones_like(sample_boundary["y"]),
+-                "thickness": thickness_inference * np.ones_like(sample_boundary["y"]),
+-            },
+-            output_names=["u", "v", "p", "k", "ep", "u_tau", "normal_x", "normal_y"],
+-            batch_size=n_boundary_points,
+-            plotter=InferencerPlotter(),
+-        )
+-        domain.add_inferencer(grid_inference, f"boundary_{inferencer_id + 1}")
+-
+-        grid_inference = PointwiseInferencer(
+-            nodes=nodes,
+-            invar={
+-                "x": sample_far_field["x"],
+-                "y": sample_far_field["y"],
+-                "alpha": alpha_inference * np.ones_like(sample_far_field["y"]),
+-                "camber": camber_inference * np.ones_like(sample_far_field["y"]),
+-                "thickness": thickness_inference * np.ones_like(sample_far_field["y"]),
+-            },
++            invar=inference_invar,
+             output_names=["u", "v", "p", "k", "ep", "u_tau"],
+-            batch_size=n_interior_points,
+-            plotter=InferencerPlotter(),
+-        )
+-        domain.add_inferencer(grid_inference, f"far_field_{inferencer_id + 1}")
+-
+-        inferencer_id += 1
+-
+-    add_inferencer(alpha_inference=0.0, camber_inference=0.0, thickness_inference=0.12)
+-
+-    # Random inferencers
+-    rng = np.random.default_rng(42)
+-
+-    for i in range(6):
+-        alpha_inference = rng.uniform(0.0, 0.0)
+-        camber_inference = rng.uniform(0.0, 0.0)
+-        thickness_inference = rng.uniform(0.12, 0.12)
+-        add_inferencer(
+-            alpha_inference=alpha_inference,
+-            camber_inference=camber_inference,
+-            thickness_inference=thickness_inference,
+-        )
+-
+-    ##############
+-    # Solver
+-    #############
+-    slv = Solver(cfg, domain)
+-    slv.solve()
++            batch_size=4096,
++        ),
++        "AirfoilNearFieldInference",
++    )
++
++    print(f"Re = {reynolds:.6g}")
++    print(f"Estimated delta_y for target mean y+ = {target_y_plus:g}: {delta_y:.8e} m")
++    print(f"Inlet k = {k_inlet:.8e} m^2/s^2")
++    print(f"Inlet epsilon = {ep_inlet:.8e} m^2/s^3")
++
++    solver = Solver(cfg, domain)
++    solver.solve()
+ 
+ 
+ if __name__ == "__main__":
+     run()
++
+--- M06b/conf/config.yaml
++++ M08a/conf/config.yaml
+@@ -1,41 +1,28 @@
+ # SPDX-FileCopyrightText: Copyright (c) 2023 - 2024 NVIDIA CORPORATION & AFFILIATES.
+-# SPDX-FileCopyrightText: All rights reserved.
+ # SPDX-License-Identifier: Apache-2.0
+-#
+-# Licensed under the Apache License, Version 2.0 (the "License");
+-# you may not use this file except in compliance with the License.
+-# You may obtain a copy of the License at
+-#
+-#     http://www.apache.org/licenses/LICENSE-2.0
+-#
+-# Unless required by applicable law or agreed to in writing, software
+-# distributed under the License is distributed on an "AS IS" BASIS,
+-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+-# See the License for the specific language governing permissions and
+-# limitations under the License.
+ 
+-defaults :
++defaults:
+   - physicsnemo_default
+   - arch:
+       - fourier
+       - fully_connected
+-  - optimizer : adam
+-  - scheduler : tf_exponential_lr
+-  - loss : custom-aggregator
++  - optimizer: adam
++  - scheduler: tf_exponential_lr
++  - loss: sum
+   - _self_
+ 
+-jit : false
+-scheduler : 
+-  decay_rate : 0.95
+-  decay_steps : 8000
++jit: false
+ 
+-network_dir : "network_checkpoint"
+-initialization_network_dir : "../u_tau_lookup/network_checkpoint/"
+-save_filetypes : "vtk,npz,vtp"
++scheduler:
++  decay_rate: 0.95
++  decay_steps: 8000
+ 
+-cuda_graphs: False
++network_dir: "network_checkpoint"
++save_filetypes: "vtk,npz,vtp"
+ 
+-optimizer: 
+-  lr : 1e-4
++cuda_graphs: false
++
++optimizer:
++  lr: 1.0e-4
+ 
+ training:
+@@ -44,6 +31,5 @@
+   rec_monitor_freq: 1000
+   rec_constraint_freq: 1000
+-  max_steps : 400000
+-
++  max_steps: 400000
+ 
+ batch_size:
+--- M06b/custom_airfoil_geometry.py
++++ M08a/custom_airfoil_geometry.py
+@@ -434,5 +434,5 @@
+ def sample_boundary(
+     rand_seed: int,
+-    airfoil_resolution: int,
++    airfoil_resolution: int, # Δεν χρειάζεται πλέον, αλλά το κρατάμε για συμβατότητα με τα inputs
+     camber_min: float,
+     camber_max: float,
+@@ -455,58 +455,7 @@
+     cambers: wp.array(dtype=float),
+ ) -> None:
+-    """
+-    Samples PINN nodes from the boundary of the domain (airfoil).
+-
+-    Note: Also samples from a random point in parameter space (e.g., random camber, thickness, alpha, etc.).
+-
+-    Parameters
+-    ----------
+-    rand_seed: int
+-        Random seed used to initialize Warp's random number generator
+-    airfoil_resolution: int
+-        The resolution of the airfoil, measured as the number of discrete sampling points used to compute the SDF.
+-    camber_min: float
+-        Together with camber_max, defines the range of camber values to sample from
+-    camber_max: float
+-        Together with camber_min, defines the range of camber values to sample from
+-    loc_camber: float
+-        The location of the maximum camber, expressed as a fraction of chord (x/c)
+-    thickness_min: float
+-        Together with thickness_max, defines the range of thickness values to sample from
+-    thickness_max: float
+-        Together with thickness_min, defines the range of thickness values to sample from
+-    chord: float
+-        The chord length of the airfoil
+-    x_min: float
+-        The minimum x-coordinate of the domain
+-    y_min: float
+-        The minimum y-coordinate of the domain
+-    x_max: float
+-        The maximum x-coordinate of the domain
+-    y_max: float
+-        The maximum y-coordinate of the domain
+-    alpha_min: float
+-        Together with alpha_max, defines the range of angles of attack to sample from
+-    alpha_max: float
+-        Together with alpha_min, defines the range of angles of attack to sample from
+-
+-    Returns
+-    -------
+-    None (in-place kernel). Writes per-thread to the following arrays:
+-        - xs: x-coordinates of the sampled points
+-        - ys: y-coordinates of the sampled points
+-        - normals_x: x-components of the normals at the sampled points
+-        - normals_y: y-components of the normals at the sampled points
+-        - alphas: angles of attack of the airfoil at the sampled points
+-        - thicknesses: thicknesses of the airfoil at the sampled points
+-        - cambers: cambers of the airfoil at the sampled points
+-
+-    """
++    
+     tid = wp.tid()
+     rand_state = wp.rand_init(rand_seed, tid)
+-
+-    # Sample a point in the domain (the "query point")
+-    x_query = wp.randf(rand_state, x_min, x_max)
+-    y_query = wp.randf(rand_state, y_min, y_max)
+ 
+     # Sample parameter values
+@@ -515,24 +464,39 @@
+     camber = wp.randf(rand_state, camber_min, camber_max)
+ 
+-    # Precompute some trig values, to reduce duplicate computations
++    # 1. Sample an x-coordinate randomly exactly along the chord
++    x_c = wp.randf(rand_state, 0.0, chord)
++
++    # 2. Randomly pick upper (1) or lower (-1) surface
++    is_upper = wp.randf(rand_state, 0.0, 1.0) > 0.5
++    sign = 1.0
++    if not is_upper:
++        sign = -1.0
++
++    # 3. Get camber and thickness at this x
++    c_y = local_camber(x_c, camber, loc_camber, chord)
++    t_y = local_thickness(x_c, thickness, chord)
++
++    # 4. Approximate the slope of the camber line (theta) via finite differences
++    eps = 1e-4
++    c_plus = local_camber(x_c + eps, camber, loc_camber, chord)
++    c_minus = local_camber(x_c - eps, camber, loc_camber, chord)
++    dy_dx = (c_plus - c_minus) / (2.0 * eps)
++    theta = wp.atan(dy_dx)
++
++    # 5. Calculate exact boundary coordinates (NACA standard projection)
++    x_closest_rotated = x_c - sign * t_y * wp.sin(theta)
++    y_closest_rotated = c_y + sign * t_y * wp.cos(theta)
++
++    # 6. Analytical outward normal vector
++    normal_x_rotated = -sign * wp.sin(theta)
++    normal_y_rotated = sign * wp.cos(theta)
++
++    # Precompute trig values for Angle of Attack rotation
+     sa = wp.sin(alpha)
+     ca = wp.cos(alpha)
+ 
+-    (
+-        x_closest_rotated,
+-        y_closest_rotated,
+-        normal_x_rotated,
+-        normal_y_rotated,
+-    ) = naca_boundary(
+-        airfoil_resolution, camber, loc_camber, thickness, chord, x_query, y_query
+-    )
+-
+-    # Computes the query point, after rotating the airfoil
++    # 7. Apply Angle of Attack rotation to points and normals
+     x_closest = ca * x_closest_rotated - sa * y_closest_rotated
+     y_closest = sa * x_closest_rotated + ca * y_closest_rotated
+-
+-    # rotate the normals as well
+-    xs[tid] = x_closest
+-    ys[tid] = y_closest
+ 
+     normal_x = ca * normal_x_rotated - sa * normal_y_rotated
+@@ -675,5 +639,5 @@
+         normals_x = self.normals_x.numpy()
+         normals_y = self.normals_y.numpy()
+-        mask = (normals_x != 0) & (normals_y != 0)
++        mask = (normals_x != 0) | (normals_y != 0)
+ 
+         alphas = self.alphas.numpy()[mask]
+--- M06b/custom_k_ep_ls.py
++++ M08a/custom_k_ep_ls.py
+@@ -1,239 +1,180 @@
+ # SPDX-FileCopyrightText: Copyright (c) 2023 - 2024 NVIDIA CORPORATION & AFFILIATES.
+-# SPDX-FileCopyrightText: All rights reserved.
+ # SPDX-License-Identifier: Apache-2.0
+-#
+-# Licensed under the Apache License, Version 2.0 (the "License");
+-# you may not use this file except in compliance with the License.
+-# You may obtain a copy of the License at
+-#
+-#     http://www.apache.org/licenses/LICENSE-2.0
+-#
+-# Unless required by applicable law or agreed to in writing, software
+-# distributed under the License is distributed on an "AS IS" BASIS,
+-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+-# See the License for the specific language governing permissions and
+-# limitations under the License.
+ 
+-"""Equations related to Navier Stokes Equations"""
++"""Steady incompressible Navier-Stokes and standard k-epsilon equations.
+ 
+-from sympy import Symbol, Function, Number, log, Abs, simplify
++The pressure variable is dimensional pressure. The momentum equations therefore
++use grad(p) / rho. The turbulence variables k and ep are specific turbulence
++kinetic energy and its dissipation rate, respectively.
++"""
++
++from sympy import Abs, Function, Symbol, log, sqrt
+ 
+ from physicsnemo.sym.eq.pde import PDE
+ 
+ 
+-class kEpsilonInit(PDE):
+-    def __init__(self, nu=1, rho=1):
+-        # set params
+-        nu = Number(nu)
+-        rho = Number(rho)
++class kEpsilon(PDE):
++    """High-Reynolds-number standard k-epsilon model in 2D steady form."""
+ 
+-        # coordinates
+-        x = Symbol("x")
+-        y = Symbol("y")
++    name = "kEpsilon"
+ 
+-        # make input variables
+-        input_variables = {"x": x, "y": y}
++    def __init__(
++        self,
++        nu=1.0e-6,
++        rho=1.0,
++        C_mu=0.09,
++        sigma_k=1.0,
++        sigma_ep=1.3,
++        C_ep1=1.44,
++        C_ep2=1.92,
++        eps_regularization=1.0e-10,
++    ):
++        if nu <= 0.0:
++            raise ValueError("nu must be positive")
++        if rho <= 0.0:
++            raise ValueError("rho must be positive")
+ 
+-        # velocity componets
+-        u = Function("u")(*input_variables)
+-        v = Function("v")(*input_variables)
+-        p = Function("p")(*input_variables)
+-        k = Function("k")(*input_variables)
+-        ep = Function("ep")(*input_variables)
++        x, y = Symbol("x"), Symbol("y")
++        u = Function("u")(x, y)
++        v = Function("v")(x, y)
++        p = Function("p")(x, y)
++        k = Function("k")(x, y)
++        ep = Function("ep")(x, y)
+ 
+-        # flow initialization
+-        C_mu = 0.09
+-        u_avg = 21  # Approx average velocity
+-        Re_d = (
+-            u_avg * 1 / nu
+-        )  # Reynolds number based on centerline and channel hydraulic dia
+-        l = 0.038 * 2  # Approx turbulent length scale
+-        I = 0.16 * Re_d ** (
+-            -1 / 8
+-        )  # Turbulent intensity for a fully developed pipe flow
++        ux, uy = u.diff(x), u.diff(y)
++        vx, vy = v.diff(x), v.diff(y)
++        px, py = p.diff(x), p.diff(y)
++        kx, ky = k.diff(x), k.diff(y)
++        epx, epy = ep.diff(x), ep.diff(y)
+ 
+-        u_init = u_avg
+-        v_init = 0
+-        p_init = 0
+-        k_init = 1.5 * (u_avg * I) ** 2
+-        ep_init = (C_mu ** (3 / 4)) * (k_init ** (3 / 2)) / l
++        nu_t = C_mu * k**2 / (ep + eps_regularization)
++        nu_t_x = nu_t.diff(x)
++        nu_t_y = nu_t.diff(y)
+ 
+-        # set equations
+-        self.equations = {}
+-        self.equations["u_init"] = u - u_init
+-        self.equations["v_init"] = v - v_init
+-        self.equations["p_init"] = p - p_init
+-        self.equations["k_init"] = k - k_init
+-        self.equations["ep_init"] = ep - ep_init
++        # This is 2 * nu_t * S_ij * S_ij for an incompressible 2D velocity field.
++        production_k = nu_t * (2.0 * ux**2 + 2.0 * vy**2 + (uy + vx) ** 2)
+ 
++        nu_eff_k = nu + nu_t / sigma_k
++        nu_eff_ep = nu + nu_t / sigma_ep
+ 
+-class kEpsilon(PDE):
+-    def __init__(self, nu=1, rho=1):
+-        # set params
+-        nu = Number(nu)
+-        rho = Number(rho)
+-
+-        # coordinates
+-        x = Symbol("x")
+-        y = Symbol("y")
+-
+-        # make input variables
+-        input_variables = {"x": x, "y": y}
+-
+-        # velocity componets
+-        u = Function("u")(*input_variables)
+-        v = Function("v")(*input_variables)
+-        p = Function("p")(*input_variables)
+-        k = Function("k")(*input_variables)
+-        ep = Function("ep")(*input_variables)
+-
+-        # Model constants
+-        sig_k = 1.0
+-        sig_ep = 1.3
+-        C_ep1 = 1.44
+-        C_ep2 = 1.92
+-        C_mu = 0.09
+-
+-        # Turbulent Viscosity
+-        nu_t = C_mu * (k**2) / (ep + 1e-4)
+-
+-        # Turbulent Production Term
+-        P_k = nu_t * (
+-            2 * (u.diff(x)) ** 2
+-            + 2 * (v.diff(y)) ** 2
+-            + (u.diff(y)) ** 2
+-            + (v.diff(x)) ** 2
+-            + 2 * u.diff(y) * v.diff(x)
+-        )
+-
+-        # set equations
+-        self.equations = {}
+-        self.equations["continuity"] = simplify(u.diff(x) + v.diff(y))
+-        self.equations["momentum_x"] = simplify(
+-            u * u.diff(x)
+-            + v * u.diff(y)
+-            + p.diff(x)
+-            - ((nu + nu_t) * u.diff(x)).diff(x)
+-            - ((nu + nu_t) * u.diff(y)).diff(y)
+-        )
+-        self.equations["momentum_y"] = simplify(
+-            u * v.diff(x)
+-            + v * v.diff(y)
+-            + p.diff(y)
+-            - ((nu + nu_t) * v.diff(x)).diff(x)
+-            - ((nu + nu_t) * v.diff(y)).diff(y)
+-        )
+-        self.equations["k_equation"] = simplify(
+-            u * k.diff(x)
+-            + v * k.diff(y)
+-            - ((nu + nu_t / sig_k) * k.diff(x)).diff(x)
+-            - ((nu + nu_t / sig_k) * k.diff(y)).diff(y)
+-            - P_k
+-            + ep
+-        )
+-        self.equations["ep_equation"] = simplify(
+-            u * ep.diff(x)
+-            + v * ep.diff(y)
+-            - ((nu + nu_t / sig_ep) * ep.diff(x)).diff(x)
+-            - ((nu + nu_t / sig_ep) * ep.diff(y)).diff(y)
+-            - (C_ep1 * P_k - C_ep2 * ep) * ep / (k + 1e-3)
+-        )
++        self.equations = {
++            "continuity": ux + vy,
++            "momentum_x": (
++                u * ux
++                + v * uy
++                + px / rho
++                - (nu + nu_t) * (u.diff(x, 2) + u.diff(y, 2))
++                - nu_t_x * ux
++                - nu_t_y * uy
++            ),
++            "momentum_y": (
++                u * vx
++                + v * vy
++                + py / rho
++                - (nu + nu_t) * (v.diff(x, 2) + v.diff(y, 2))
++                - nu_t_x * vx
++                - nu_t_y * vy
++            ),
++            "k_equation": (
++                u * kx
++                + v * ky
++                - nu_eff_k * (k.diff(x, 2) + k.diff(y, 2))
++                - (nu_t_x / sigma_k) * kx
++                - (nu_t_y / sigma_k) * ky
++                - production_k
++                + ep
++            ),
++            "ep_equation": (
++                u * epx
++                + v * epy
++                - nu_eff_ep * (ep.diff(x, 2) + ep.diff(y, 2))
++                - (nu_t_x / sigma_ep) * epx
++                - (nu_t_y / sigma_ep) * epy
++                - (C_ep1 * production_k - C_ep2 * ep)
++                * ep
++                / (k + eps_regularization)
++            ),
++        }
+ 
+ 
+ class kEpsilonLSWF(PDE):
+-    def __init__(self, nu=1, rho=1):
+-        # set params
+-        nu = Number(nu)
+-        rho = Number(rho)
++    """Launder-Spalding wall-function residuals evaluated off the wall.
+ 
+-        # coordinates
+-        x = Symbol("x")
+-        y = Symbol("y")
++    The supplied normal_x/normal_y values are expected to be the geometry's
++    inward-pointing normals (as returned by the user's AirfoilInChannel class).
++    They are flipped here to point from the solid wall into the fluid.
++    """
+ 
+-        # make input variables
+-        input_variables = {"x": x, "y": y}
++    name = "kEpsilonLSWF"
+ 
+-        # velocity componets
+-        u = Function("u")(*input_variables)
+-        v = Function("v")(*input_variables)
+-        k = Function("k")(*input_variables)
+-        ep = Function("ep")(*input_variables)
++    def __init__(
++        self,
++        nu=1.0e-6,
++        rho=1.0,
++        C_mu=0.09,
++        kappa=0.4187,
++        E=9.793,
++        eps_regularization=1.0e-10,
++        log_regularization=1.0e-12,
++    ):
++        if nu <= 0.0:
++            raise ValueError("nu must be positive")
++        if rho <= 0.0:
++            raise ValueError("rho must be positive")
+ 
+-        # normals
+-        normal_x = -1 * Symbol(
+-            "normal_x"
+-        )  # Multiply by -1 to flip the direction of normal
+-        normal_y = -1 * Symbol(
+-            "normal_y"
+-        )  # Multiply by -1 to flip the direction of normal
++        x, y = Symbol("x"), Symbol("y")
++        u = Function("u")(x, y)
++        v = Function("v")(x, y)
++        k = Function("k")(x, y)
++        ep = Function("ep")(x, y)
++        u_tau = Function("u_tau")(x, y)
++        normal_distance = Function("normal_distance")(x, y)
+ 
+-        # wall distance
+-        normal_distance = Function("normal_distance")(*input_variables)
++        # AirfoilInChannel returns the negative of the outward wall normal.
++        normal_x = -Symbol("normal_x")
++        normal_y = -Symbol("normal_y")
+ 
+-        # Model constants
+-        C_mu = 0.09
+-        E = 9.793
+-        karman_constant = 0.4187
++        nu_t = C_mu * k**2 / (ep + eps_regularization)
++        y_plus = u_tau * normal_distance / nu
++        log_law = log(Abs(E * y_plus) + log_regularization)
+ 
+-        # Turbulent Viscosity
+-        nu_t = C_mu * (k**2) / (ep + 1e-4)
++        u_tau_from_k = C_mu**0.25 * sqrt(k)
++        ep_from_wall_function = C_mu**0.75 * k**1.5 / (kappa * normal_distance)
+ 
+-        u_tau = (C_mu**0.25) * (k**0.5)
+-        y_plus = u_tau * normal_distance / nu
+-        u_plus = log(Abs(E * y_plus)) / karman_constant
++        # Decompose velocity into wall-normal and wall-parallel components.
++        u_normal = u * normal_x + v * normal_y
++        u_parallel_x = u - u_normal * normal_x
++        u_parallel_y = v - u_normal * normal_y
++        u_parallel_magnitude = sqrt(u_parallel_x**2 + u_parallel_y**2 + 1.0e-24)
++        u_parallel_target = (u_tau / kappa) * log_law
+ 
+-        ep_true = (C_mu ** (3 / 4)) * (k ** (3 / 2)) / karman_constant / normal_distance
++        # The tangent-projected velocity gradient in the wall-normal direction.
++        ux, uy = u.diff(x), u.diff(y)
++        vx, vy = v.diff(x), v.diff(y)
++        du_parallel_x_dx = ux - (ux * normal_x + vx * normal_y) * normal_x
++        du_parallel_y_dx = vx - (ux * normal_x + vx * normal_y) * normal_y
++        du_parallel_x_dy = uy - (uy * normal_x + vy * normal_y) * normal_x
++        du_parallel_y_dy = vy - (uy * normal_x + vy * normal_y) * normal_y
++        du_dsdf_x = du_parallel_x_dx * normal_x + du_parallel_x_dy * normal_y
++        du_dsdf_y = du_parallel_y_dx * normal_x + du_parallel_y_dy * normal_y
+ 
+-        u_parallel_to_wall = [
+-            u - (u * normal_x + v * normal_y) * normal_x,
+-            v - (u * normal_x + v * normal_y) * normal_y,
+-        ]
+-        du_parallel_to_wall_dx = [
+-            u.diff(x) - (u.diff(x) * normal_x + v.diff(x) * normal_y) * normal_x,
+-            v.diff(x) - (u.diff(x) * normal_x + v.diff(x) * normal_y) * normal_y,
+-        ]
+-        du_parallel_to_wall_dy = [
+-            u.diff(y) - (u.diff(y) * normal_x + v.diff(y) * normal_y) * normal_x,
+-            v.diff(y) - (u.diff(y) * normal_x + v.diff(y) * normal_y) * normal_y,
+-        ]
++        # Physical shear stresses. The same rho factor appears on both sides.
++        shear_x = rho * (nu + nu_t) * du_dsdf_x
++        shear_y = rho * (nu + nu_t) * du_dsdf_y
++        shear_x_target = rho * u_tau * u_parallel_x * kappa / log_law
++        shear_y_target = rho * u_tau * u_parallel_y * kappa / log_law
+ 
+-        du_dsdf = [
+-            du_parallel_to_wall_dx[0] * normal_x + du_parallel_to_wall_dy[0] * normal_y,
+-            du_parallel_to_wall_dx[1] * normal_x + du_parallel_to_wall_dy[1] * normal_y,
+-        ]
++        # Included for compatibility/diagnostics. With u_tau=C_mu**(1/4)*sqrt(k),
++        # k_wf is an algebraic identity, not an independent physical boundary condition.
++        k_from_u_tau = u_tau**2 / sqrt(C_mu)
+ 
+-        wall_shear_stress_true_x = (
+-            u_tau * u_parallel_to_wall[0] * karman_constant / log(Abs(E * y_plus))
+-        )
+-        wall_shear_stress_true_y = (
+-            u_tau * u_parallel_to_wall[1] * karman_constant / log(Abs(E * y_plus))
+-        )
+-
+-        wall_shear_stress_x = (nu + nu_t) * du_dsdf[0]
+-        wall_shear_stress_y = (nu + nu_t) * du_dsdf[1]
+-
+-        u_normal_to_wall = u * normal_x + v * normal_y
+-        u_normal_to_wall_true = 0
+-
+-        u_parallel_to_wall_mag = (
+-            u_parallel_to_wall[0] ** 2 + u_parallel_to_wall[1] ** 2
+-        ) ** 0.5
+-        u_parallel_to_wall_true = u_plus * u_tau
+-
+-        normal_x * k.diff(x) + normal_y * k.diff(y)
+-
+-        # set equations
+-        self.equations = {}
+-        self.equations["velocity_wall_normal_wf"] = (
+-            u_normal_to_wall - u_normal_to_wall_true
+-        )
+-        self.equations["velocity_wall_parallel_wf"] = (
+-            u_parallel_to_wall_mag - u_parallel_to_wall_true
+-        )
+-        self.equations["ep_wf"] = ep - ep_true
+-        self.equations["wall_shear_stress_x_wf"] = (
+-            wall_shear_stress_x - wall_shear_stress_true_x
+-        )
+-        self.equations["wall_shear_stress_y_wf"] = (
+-            wall_shear_stress_y - wall_shear_stress_true_y
+-        )
++        self.equations = {
++            "velocity_wall_normal_wf": u_normal,
++            "velocity_wall_parallel_wf": u_parallel_magnitude - u_parallel_target,
++            "k_wf": k - k_from_u_tau,
++            "ep_wf": ep - ep_from_wall_function,
++            "wall_shear_stress_x_wf": shear_x - shear_x_target,
++            "wall_shear_stress_y_wf": shear_y - shear_y_target,
++            # Exporting u_tau_from_k is useful for inspection; it is not a loss residual.
++            "u_tau_from_k_check": u_tau - u_tau_from_k,
++        }

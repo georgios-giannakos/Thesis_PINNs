@@ -1,0 +1,171 @@
+--- M04a/airfoil_ke.py
++++ M04c/airfoil_ke.py
+@@ -16,5 +16,5 @@
+ 
+ import numpy as np
+-from sympy import Symbol, Or, Max, Min, exp, log
++from sympy import Symbol, And, Or, Max, Min, exp, log
+ 
+ import physicsnemo.sym
+@@ -85,4 +85,27 @@
+     )
+ 
++    tight_field_channel_length = 1.4
++    tight_field_channel_height = 0.4
++    x_fraction_tight_field = 0.2
++    volume_tight_field = AirfoilInChannel(
++        x_min=-tight_field_channel_length * x_fraction_tight_field,
++        y_min=-tight_field_channel_height / 2,
++        x_max=tight_field_channel_length * (1 - x_fraction_tight_field),
++        y_max=tight_field_channel_height / 2,
++        params=parameterization,
++        include_channel_boundary=False,
++    )
++
++    # Ορισμός του Wake Field ακριβώς πίσω από το tight field
++    wake_x_min = tight_field_channel_length * (1 - x_fraction_tight_field)  # 1.12
++    wake_x_max = wake_x_min + 2.0                                           # 3.12
++    wake_y_min = -0.1
++    wake_y_max = 0.1
++
++    volume_wake_field = Channel2D(
++        (wake_x_min, wake_y_min),
++        (wake_x_max, wake_y_max),
++    )
++
+     ###########
+     # Equations
+@@ -165,4 +188,29 @@
+     ep_inlet_val = C_mu * (k_inlet_val ** 2) / (R_T * nu)
+ 
++
++    # Ορισμός των Boolean κριτηρίων για τις αφαιρέσεις περιοχών
++    outside_near_field = Or(
++        x <= -near_field_channel_length * x_fraction_near_field,
++        x >= near_field_channel_length * (1 - x_fraction_near_field),
++        y <= -near_field_channel_height / 2,
++        y >= near_field_channel_height / 2,
++    )
++
++    outside_tight_field = Or(
++        x <= -tight_field_channel_length * x_fraction_tight_field,
++        x >= tight_field_channel_length * (1 - x_fraction_tight_field),
++        y <= -tight_field_channel_height / 2,
++        y >= tight_field_channel_height / 2,
++    )
++
++    outside_wake_field = Or(
++        x <= wake_x_min,
++        x >= wake_x_max,
++        y <= wake_y_min,
++        y >= wake_y_max,
++    )
++
++
++
+     # Inlet
+     inlet_bc = PointwiseBoundaryConstraint(
+@@ -201,10 +249,4 @@
+         outvar={"u": 0, "v": 0, "k": 0},
+         batch_size=cfg.batch_size.airfoil,
+-        lambda_weighting={
+-        "u": 50,  # Hard no-slip weight
+-        "v": 50,
+-        "k": 10,
+-        "ep": 10
+-    },
+         parameterization=parameterization,
+     )
+@@ -227,10 +269,5 @@
+         outvar={"continuity": 0, "momentum_x": 0, "momentum_y": 0, "k_equation": 0, "ep_equation": 0},
+         batch_size=cfg.batch_size.interior_far_field,
+-        criteria=Or(
+-            x <= -near_field_channel_length * x_fraction_near_field,
+-            x >= near_field_channel_length * (1 - x_fraction_near_field),
+-            y <= -near_field_channel_height / 2,
+-            y >= near_field_channel_height / 2,
+-        ),
++        criteria=And(outside_near_field, outside_wake_field),
+         parameterization=parameterization,
+     )
+@@ -243,14 +280,55 @@
+         outvar={"continuity": 0, "momentum_x": 0, "momentum_y": 0, "k_equation": 0, "ep_equation": 0},
+         batch_size=cfg.batch_size.interior_near_field,
++        criteria=And(outside_tight_field, outside_wake_field),
+         lambda_weighting={
+-            "continuity": Max(2.0, 10.0 - 200.0 * (Symbol("sdf") ** 2)),
+-            "momentum_x": Max(2.0, 10.0 - 200.0 * (Symbol("sdf") ** 2)),
+-            "momentum_y": Max(2.0, 10.0 - 200.0 * (Symbol("sdf") ** 2)),
+-            "k_equation": Max(2.0, 10.0 - 200.0 * (Symbol("sdf") ** 2)),
+-            "ep_equation": Max(2.0, 10.0 - 200.0 * (Symbol("sdf") ** 2)),
++            "continuity": 2 * Max(Symbol("sdf"), 0),
++            "momentum_x": 2 * Max(Symbol("sdf"), 0),
++            "momentum_y": 2 * Max(Symbol("sdf"), 0),
++            "k_equation": 2 * Max(Symbol("sdf"), 0),
++            "ep_equation": 2 * Max(Symbol("sdf"), 0),
+         },
+         parameterization=parameterization,
+     )
+     domain.add_constraint(interior_near_field, "interior_near_field")
++
++
++    # Interior constraints for the tight-field (Η νέα, πιο πυκνή περιοχή γύρω από την αεροτομή)
++    interior_tight_field = PointwiseInteriorConstraint(
++        nodes=nodes,
++        geometry=volume_tight_field,
++        outvar={"continuity": 0, "momentum_x": 0, "momentum_y": 0, "k_equation": 0, "ep_equation": 0},
++        batch_size=cfg.batch_size.interior_tight_field,  # Πρόσθεσε το 'interior_tight_field' στο config.yaml σου
++        lambda_weighting={
++            "continuity": 1.0,
++            "momentum_x": 1.0,
++            "momentum_y": 1.0,
++            "k_equation": 1.0,
++            "ep_equation": 1.0
++        },
++        parameterization=parameterization,
++    )
++    domain.add_constraint(interior_tight_field, "interior_tight_field")
++
++
++    # 4. Wake Field Constraint (Νέο Constraint)
++    interior_wake_field = PointwiseInteriorConstraint(
++        nodes=nodes,
++        geometry=volume_wake_field,
++        outvar={"continuity": 0, "momentum_x": 0, "momentum_y": 0, "k_equation": 0, "ep_equation": 0},
++        batch_size=cfg.batch_size.interior_wake_field,  # Πρόσθεσε το 'interior_wake_field' στο config.yaml
++        lambda_weighting={
++            "continuity": 1.0,
++            "momentum_x": 1.0,
++            "momentum_y": 1.0,
++            "k_equation": 1.0,
++            "ep_equation": 1.0
++        },
++        parameterization=parameterization,
++    )
++    domain.add_constraint(interior_wake_field, "interior_wake_field")
++
++
++
++
+ 
+     ##############
+--- M04a/conf/config.yaml
++++ M04c/conf/config.yaml
+@@ -29,10 +29,15 @@
+ 
+ batch_size:
++  # Τα όρια παραμένουν σταθερά όπως ζήτησες
+   inlet: 640
+   outlet: 640
+   top_bot: 640
+   airfoil: 512
+-  interior_far_field: 6000
+-  interior_near_field: 7000
++
++  # Ανακατανμή των 13.000 εσωτερικών σημείων:
++  interior_far_field: 1500   # Δραστική μείωση (από 6000)
++  interior_near_field: 4000  # Μείωση (από 7000) καθώς απομονώσαμε το tight και το wake
++  interior_tight_field: 5000 # Μέγιστη πυκνότητα γύρω από την αεροτομή NACA0012
++  interior_wake_field: 2500  # Υψηλή πυκνότητα για την καταγραφή των στροβίλων πίσω από την αεροτομή
+ 
+ cuda_graphs: False

@@ -1,0 +1,29 @@
+{
+  "key": "M02f",
+  "index": 27,
+  "path": "models/NS/M02f",
+  "source": "giannakos/old/0012_0deg/ns/ree4/naca",
+  "entry": "airfoil.py",
+  "group": "NS",
+  "title": "Ambiguous ree4 archive",
+  "previous": "models/NS/M02e",
+  "reason": "Check whether the saved sweep actually changes viscosity. The folder suggests 10⁴ while the source sets 10⁶. The unresolved run identity excludes this case from Reynolds-based ranking.",
+  "reynolds": null,
+  "force": {
+    "CD_pressure_polygon": 0.0016620458201486582,
+    "CL_pressure_polygon": 0.007846727586672736,
+    "speed_rms": 0.0005250311805866659,
+    "nonfinite": 0,
+    "step_from_path": null,
+    "p_inf_upstream_mean": null
+  },
+  "history": null,
+  "source_hashes": {
+    "airfoil.py": "9e87d2de41575d23da91f87776908ee03f0b57811fe2df5aa666f7b2cc2261b0",
+    "custom_airfoil_geometry.py": "e628e1dd239f74c8db0ddc8a232ca9cde48c27e9ab140daa9ef768f5e0e16f63",
+    "conf/config.yaml": "d999caf7beb943b806a77c379e5b92f102368d500a4dc11b229cdd76aced1f5d"
+  },
+  "snapshot": "outputs/airfoil/inferencers/near_field_1.vtp",
+  "loss_rows": 2023,
+  "monitors": 0
+}

@@ -1,0 +1,22 @@
+--- M01a/airfoil.py
++++ M02a/airfoil.py
+@@ -48,7 +48,7 @@
+     # fmt: off
+     parameterization = Parameterization({
+-        Parameter("alpha"): (-0.2, 0.0),  # Angle of attack, in radians
+-        Parameter("camber"): (0.0, 0.2),  # Airfoil camber, as a fraction of chord
+-        Parameter("thickness"): (0.1, 0.2),  # Airfoil thickness, as a fraction of chord
++        Parameter("alpha"): (0.0, 0.0),  # Angle of attack, in radians
++        Parameter("camber"): (0.0, 0.0),  # Airfoil camber, as a fraction of chord
++        Parameter("thickness"): (0.12, 0.12),  # Airfoil thickness, as a fraction of chord
+     })
+     # fmt: on
+--- M01a/conf/config.yaml
++++ M02a/conf/config.yaml
+@@ -20,5 +20,5 @@
+       - fully_connected
+   - scheduler: tf_exponential_lr
+-  - optimizer: adam  #adam until step 120000, then change to L-BFGS
++  - optimizer: adam  #adam until step 100000, then change to L-BFGS
+   - loss: sum
+   - _self_

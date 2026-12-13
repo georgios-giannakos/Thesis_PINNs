@@ -1,0 +1,38 @@
+--- M02e/airfoil.py
++++ M02f/airfoil.py
+@@ -293,9 +293,10 @@
+ 
+     # Random inferencers
++    '''
+     rng = np.random.default_rng(42)
+ 
+     for i in range(6):
+-        alpha_inference = rng.uniform(0.0, 0.0)
+-        camber_inference = rng.uniform(0.0, 0.06)
++        alpha_inference = rng.uniform(-0.2, 0.0)
++        camber_inference = rng.uniform(0.0, 0.0)
+         thickness_inference = rng.uniform(0.12, 0.12)
+         add_inferencer(
+@@ -304,5 +305,5 @@
+             thickness_inference=thickness_inference,
+         )
+-
++    '''
+     ##############
+     # Solver
+--- M02e/conf/config.yaml
++++ M02f/conf/config.yaml
+@@ -20,5 +20,5 @@
+       - fully_connected
+   - scheduler: tf_exponential_lr
+-  - optimizer: adam  #adam until step 100000, then change to L-BFGS
++  - optimizer: adam  #adam until step 200000, then change to L-BFGS
+   - loss: sum
+   - _self_
+@@ -45,5 +45,5 @@
+   rec_results_freq : 1000
+   rec_constraint_freq: 10000
+-  max_steps : 200000
++  max_steps : 500000
+ 
+ batch_size:

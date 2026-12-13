@@ -1,0 +1,16 @@
+--- M02a/conf/config.yaml
++++ M02b/conf/config.yaml
+@@ -20,5 +20,5 @@
+       - fully_connected
+   - scheduler: tf_exponential_lr
+-  - optimizer: adam  #adam until step 100000, then change to L-BFGS
++  - optimizer: adam  #adam until step 200000, then change to L-BFGS
+   - loss: sum
+   - _self_
+@@ -45,5 +45,5 @@
+   rec_results_freq : 1000
+   rec_constraint_freq: 10000
+-  max_steps : 100000
++  max_steps : 500000
+ 
+ batch_size:

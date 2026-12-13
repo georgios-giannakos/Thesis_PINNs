@@ -1,0 +1,87 @@
+--- M01c/airfoil.py
++++ M01d/airfoil.py
+@@ -18,4 +18,5 @@
+ import numpy as np
+ from sympy import Symbol, Or, Max
++from sympy import exp
+ 
+ import physicsnemo.sym
+@@ -148,4 +149,5 @@
+         outvar={"u": 0, "v": 0},
+         batch_size=cfg.batch_size.airfoil,
++        lambda_weighting={"u": 10.0, "v": 10.0}, # Προσθήκη βάρους
+         parameterization=parameterization,
+     )
+@@ -174,11 +176,29 @@
+         batch_size=cfg.batch_size.interior_near_field,
+         lambda_weighting={
+-            "continuity": 2 * Max(Symbol("sdf"), 0),
+-            "momentum_x": 2 * Max(Symbol("sdf"), 0),
+-            "momentum_y": 2 * Max(Symbol("sdf"), 0),
++           # Το exp(-10*sdf) δίνει βάρος 1.0 πάνω στο φτερό και πέφτει στο 0.00... μακριά του
++            "continuity": 10.0 * exp(-10.0 * Symbol("sdf")), 
++            "momentum_x": 10.0 * exp(-10.0 * Symbol("sdf")), # Μεγαλύτερη έμφαση στον άξονα X
++            "momentum_y": 2.0 * exp(-10.0 * Symbol("sdf")),  # Μικρότερη έμφαση στον άξονα Y
+         },
+         parameterization=parameterization,
+     )
+     domain.add_constraint(interior_near_field, "interior_near_field")
++
++    boundary_layer_refinement = PointwiseInteriorConstraint(
++        nodes=nodes,
++        geometry=volume_near_field,
++        outvar={"continuity": 0, "momentum_x": 0, "momentum_y": 0},
++        batch_size=cfg.batch_size.boundary_layer_refinement, # POINTS ONLY FOR BOUNDARY LAYER
++        #SPOTS ONLY NEAR THE WING (SDF < 0.05)
++        criteria=Symbol("sdf") < 0.05, 
++        lambda_weighting={
++            "continuity": 10.0,
++            "momentum_x": 10.0,
++            "momentum_y": 5.0,
++        },
++        parameterization=parameterization,
++    )
++    domain.add_constraint(boundary_layer_refinement, "boundary_layer_refinement")       
++
+ 
+     ##############
+@@ -209,6 +229,6 @@
+         thickness_inference: float
+             The thickness of the airfoil in the inference case to add, as a fraction of chord.
+-        n_interior_points: int
+-            The number of interior points to sample from each the near- and far-fields of each inferencer.
++        n_interior_points: int 
++        The number of interior points to sample from each the near- and far-fields of each inferencer.
+         n_boundary_points: int
+             The number of boundary points to sample from each inferencer.
+@@ -234,5 +254,5 @@
+         )
+         sample_boundary = volume_near_field.sample_boundary(
+-            n_boundary_points,
++            n_interior_points,
+             rand_seed=inferencer_id,
+             parameterization=parameterization,
+--- M01c/conf/config.yaml
++++ M01d/conf/config.yaml
+@@ -25,5 +25,5 @@
+ 
+ scheduler:
+-  decay_rate: 0.98
++  decay_rate: 0.95
+   decay_steps: 2000
+ 
+@@ -37,9 +37,10 @@
+   outlet: 512
+   top_bot: 512
+-  airfoil: 1280
+-  interior_far_field: 12800
+-  interior_near_field: 12800
++  airfoil: 4096                # Αυξάνουμε δραματικά τα σημεία πάνω στο φτερό για το no-slip
++  interior_far_field: 2048     # Μειώνουμε το άσκοπο υπολογιστικό κόστος μακριά από τη ροή
++  interior_near_field: 8192    # Καλή πυκνότητα για την ευρύτερη περιοχή γύρω από το φτερό
++  boundary_layer_refinement: 16384 # Το νέο constraint που φτιάξαμε αποκλειστικά για SDF < 0.05!
+ 
+-cuda_graphs: True
++cuda_graphs: False
+   ##run_mode: eval
+ jit: false

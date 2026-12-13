@@ -1,0 +1,45 @@
+{
+  "key": "M06c",
+  "index": 18,
+  "path": "models/Wall/M06c",
+  "source": "giannakos/old/0012_0deg/ke_wf/ree6_22C",
+  "entry": "airfoil_ke_wf.py",
+  "group": "Wall",
+  "title": "22C · unequal component penalties",
+  "previous": "models/Wall/M06b",
+  "reason": "Increase inlet and outer velocity penalties and rescale near-field momentum and continuity. This tests velocity enforcement at the cost of changing the relative importance of turbulence transport.",
+  "reynolds": 1000000,
+  "force": {
+    "CD_pressure_polygon": 0.02288587670335647,
+    "CL_pressure_polygon": 0.005134028036751781,
+    "speed_rms": 0.45122742652893066,
+    "nonfinite": 0,
+    "step_from_path": null,
+    "p_inf_upstream_mean": null
+  },
+  "history": {
+    "k": "inferencers3/250626_0deg_backup_BONUS/ke_wf/ree6_22C",
+    "step": "59000",
+    "cd": "0.022939567152378722",
+    "cl": "-0.00485702550940939",
+    "cdp": "0.0228673156871152",
+    "cdv": "0.00007225146526351929",
+    "frac": "0.31496437916016723",
+    "wf_Cd": "0.026282071754526373",
+    "wf_Cl": "0.0052071446906534185",
+    "wf_visc_pct": "12.497085390718086",
+    "ref": "0.0065",
+    "method": "Sandia Table 2, Eppler"
+  },
+  "source_hashes": {
+    "airfoil_ke_wf.py": "f3383dfa9e080c1b350fc5b82665cb7e988b838b5264e44c5c90cb8e6177107d",
+    "custom_aggregator.py": "857406fd10f5b5eda18d2f13012cdaf9edeb79a9f209f21dde951191c256b39c",
+    "custom_airfoil_geometry.py": "5b0cab3b225eb6543413cf42b3d576b62e9bbdc5fc7f3283704fe309ad0c5613",
+    "custom_k_ep_ls.py": "858bf9c9a4fbfaae1408b0845fa7970849eca7c97f20f53dc334004248cb5415",
+    "conf/config.yaml": "743418cbc7faba9759828d349152149e45d599494b6c106de9f6daac45296b74",
+    "conf/loss/custom-aggregator.yaml": "552cf142817688ba4eb88dc8ea00b01866b1f19a69393e49e9b56e43effcd481"
+  },
+  "snapshot": "outputs/airfoil_ke_wf/network_checkpoint/inferencers/near_field_1.vtp",
+  "loss_rows": 593,
+  "monitors": 0
+}

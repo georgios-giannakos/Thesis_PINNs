@@ -1,0 +1,100 @@
+--- M01c/airfoil.py
++++ M01e/airfoil.py
+@@ -148,4 +148,7 @@
+         outvar={"u": 0, "v": 0},
+         batch_size=cfg.batch_size.airfoil,
++        lambda_weighting={
++            "u":3, "v":3
++        },
+         parameterization=parameterization,
+     )
+@@ -175,5 +178,5 @@
+         lambda_weighting={
+             "continuity": 2 * Max(Symbol("sdf"), 0),
+-            "momentum_x": 2 * Max(Symbol("sdf"), 0),
++            "momentum_x": 4 * Max(Symbol("sdf"), 0), # DOUBLE FROM EXAMPLE
+             "momentum_y": 2 * Max(Symbol("sdf"), 0),
+         },
+@@ -234,5 +237,5 @@
+         )
+         sample_boundary = volume_near_field.sample_boundary(
+-            n_boundary_points,
++            n_interior_points,
+             rand_seed=inferencer_id,
+             parameterization=parameterization,
+@@ -307,8 +310,14 @@
+     ##############
+     # Solver
+-    #############
++    ##############
++    
++
+     slv = Solver(cfg, domain)
+     slv.solve()
+ 
++    # Αναγκάζουμε την καταγραφή των αποτελεσμάτων
++    
++#    print("Triggering manual evaluation for ParaView...")
++#    slv.eval()
+ 
+ if __name__ == "__main__":
+--- M01c/conf/config.yaml
++++ M01e/conf/config.yaml
+@@ -20,10 +20,24 @@
+       - fully_connected
+   - scheduler: tf_exponential_lr
+-  - optimizer: adam
++  - optimizer: adam  #adam until step 120000, then change to bfgs
+   - loss: sum
+   - _self_
+ 
++
++    ##############            add the following at step 120000           ##################
++
++    #optimizer:
++    #  lr: 1.0
++    #  max_iter: 3000          # Τεράστιο νούμερο: Επιτρέπουμε έως 3000 sub-steps
++    #  max_eval: 3500          # Πάντα λίγο παραπάνω από το max_iter
++    #  history_size: 50        # Κράτα το στο 50 για να μην τερματίσει η VRAM στην 4500
++    #  tolerance_grad: 1e-9    # Πολύ αυστηρό: Μην σταματήσεις αν δεν μηδενιστεί το residual
++    #  tolerance_change: 1e-12 # Πολύ αυστηρό: Συνέχισε όσο αλλάζουν έστω και ελάχιστα τα βάρη
++    #  line_search_fn: strong_wolfe
++
++    #########################################################################################
++
+ scheduler:
+-  decay_rate: 0.98
++  decay_rate: 0.95
+   decay_steps: 2000
+ 
+@@ -31,15 +45,15 @@
+   rec_results_freq : 1000
+   rec_constraint_freq: 10000
+-  max_steps : 1000000
++  max_steps : 100000
+ 
+ batch_size:
+   inlet: 512
+   outlet: 512
+-  top_bot: 512
+-  airfoil: 1280
+-  interior_far_field: 12800
+-  interior_near_field: 12800
++  top_bot: 1024
++  airfoil: 4096
++  interior_far_field: 10240
++  interior_near_field: 17920
+ 
+-cuda_graphs: True
++cuda_graphs: False
+   ##run_mode: eval
+ jit: false
+--- M01c/custom_airfoil_geometry.py
++++ M01e/custom_airfoil_geometry.py
+@@ -516,5 +516,5 @@
+ 
+     # Precompute some trig values, to reduce duplicate computations
+-    sa = wp.sin(alpha)
++    sa = wp.sin(-alpha) # lets hope this "-" was all that is  missing
+     ca = wp.cos(alpha)
+ 

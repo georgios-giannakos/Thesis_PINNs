@@ -1,0 +1,28 @@
+{
+  "key": "M11",
+  "index": 46,
+  "path": "models/Offset/M11",
+  "source": "giannakos/old/ver4",
+  "entry": "airfoil_ke_wf.py",
+  "group": "Offset",
+  "title": "Ver4 · gradient-based loss weighting",
+  "previous": "models/Offset/M10",
+  "reason": "Test whether adaptive loss balancing can improve enforcement across objectives. At 2,000 monitor steps mean y⁺ is 1.0156 and 33.98% show reverse flow. This short run cannot establish the eventual quality of the weighting algorithm.",
+  "reynolds": 1000000,
+  "force": {},
+  "history": null,
+  "source_hashes": {
+    "airfoil_ke_wf.py": "6dfffe577df1b748bf3acdc8eec6a39c72d7f22d8e451a4e0398c4a705ba89fd",
+    "custom_airfoil_geometry.py": "a3f2b43cfa8ec8eb02b2ffce5b6976a0e7ac4242aac665625ab82b00db466b16",
+    "custom_k_ep_ls.py": "bb522f405c33b49d200bf070efceb12bb1c682954cdffaf81351c07606390a34",
+    "dynamic_sampling.py": "b00e6b5f19e434211f8a31813fbb7096760af1d5aeb57b968459c06074273fff",
+    "preflight_v2.py": "f74c65f48b4f62b320d6251bc96a56cf6cd3e1c7d536d58bd3c0c890c9b13256",
+    "preflight_v4.py": "9cdfd346210ca1a9759ebad355abd632125e8a4d49488c41c7dd9d3f35162f4d",
+    "wall_geometry.py": "be61caedb0cddf54381c1e010d698e1df2ce507abe5f9d667c2d33a18af8a285",
+    "wall_laws.py": "a7a9c7faaf62980feb13919be30fe02c9f408491d8af51ab66139bde60d951f2",
+    "conf/config.yaml": "814684d6d2006f1ff3005719f6af377fbfd0db8efcc79fabb12dd84f7549ad08"
+  },
+  "snapshot": "network_checkpoint_version4/constraints/interior_near_field.vtp",
+  "loss_rows": 0,
+  "monitors": 30
+}

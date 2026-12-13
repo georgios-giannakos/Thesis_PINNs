@@ -1,0 +1,118 @@
+--- M16/airfoil_ke_corrected.py
++++ M17/airfoil_ke_corrected.py
+@@ -40,4 +40,6 @@
+ from turbulence_scaling import PositiveTurbulenceFields
+ from diagnostics import diagnostic_sets, diagnostic_outputs
++from normalization import reference_scales, region_measure
++from region_loss import RegionMeanLoss
+ 
+ 
+@@ -140,6 +142,14 @@
+     # Initialize the RANS k-epsilon turbulence model and its initialization phase
+     k_ep_init = kEpsilonInit(u_inlet=u_inlet, k_inlet=k_inlet_val, ep_inlet=ep_inlet_val)
+-    k_ep_model = kEpsilon(nu=nu, rho=1.0, k_ref=1e-3, ep_ref=1e-2,
++    k_ref, ep_ref = reference_scales(
++        k_inlet_val, ep_inlet_val, str(cfg.custom.pde_reference_mode),
++        float(cfg.custom.pde_k_ref_factor), float(cfg.custom.pde_ep_ref_factor),
++    )
++    k_ep_model = kEpsilon(nu=nu, rho=1.0, k_ref=k_ref, ep_ref=ep_ref,
+                           chord=chord, u_ref=u_inlet)
++    use_region_mean = bool(cfg.custom.normalize_interior_by_area)
++    near_measure = region_measure(volume_near_field, use_region_mean)
++    far_measure = region_measure(volume_far_field, use_region_mean)
++    print(f"v3: k_ref={k_ref:.9g}, ep_ref={ep_ref:.9g}; interior loss divisors near={near_measure:.9g}, far={far_measure:.9g}", flush=True)
+ 
+     ###########
+@@ -268,4 +278,5 @@
+         nodes=nodes,
+         geometry=cached("interior_init", volume_near_field),
++        loss=RegionMeanLoss(near_measure),
+         outvar={"u_init": 0, "v_init": 0, "p_init": 0, "k_init": 0, "ep_init": 0},
+         batch_size=cfg.batch_size.interior_near_field,
+@@ -281,4 +292,5 @@
+         nodes=nodes,
+         geometry=cached("interior_init_far_field", volume_far_field),
++        loss=RegionMeanLoss(far_measure),
+         outvar={"u_init": 0, "v_init": 0, "p_init": 0, "k_init": 0, "ep_init": 0},
+         batch_size=cfg.batch_size.interior_far_field,
+@@ -295,4 +307,5 @@
+         nodes=nodes,
+         geometry=cached("interior_far_field", volume_far_field),
++        loss=RegionMeanLoss(far_measure),
+         outvar={"continuity": 0, "momentum_x": 0, "momentum_y": 0, "k_equation": 0, "ep_equation": 0},
+         batch_size=cfg.batch_size.interior_far_field,
+@@ -308,4 +321,5 @@
+         nodes=nodes,
+         geometry=cached("interior_near_field", volume_near_field),
++        loss=RegionMeanLoss(near_measure),
+         outvar={"continuity": 0, "momentum_x": 0, "momentum_y": 0, "k_equation": 0, "ep_equation": 0},
+         batch_size=cfg.batch_size.interior_near_field,
+--- M16/conf/config.yaml
++++ M17/conf/config.yaml
+@@ -36,5 +36,5 @@
+ jit: false
+ save_filetypes: 'vtk,np'
+-network_dir: network_checkpoint_ke_20c_v2_graded
++network_dir: network_checkpoint_ke_20c_v3_graded
+ custom:
+   farfield_chords: 20.0
+@@ -68,2 +68,9 @@
+   diagnostics_boundary_points: 512
+   diagnostics_batch_size: 256
++  normalize_interior_by_area: true
++  pde_reference_mode: freestream
++  pde_k_ref_factor: 1.0
++  pde_ep_ref_factor: 1.0
++  gradient_diagnostics_enabled: true
++  gradient_diagnostics_interval: 1000
++  gradient_batch_size: 128
+--- M16/preview_sampling.py
++++ M17/preview_sampling.py
+@@ -14,4 +14,5 @@
+ from cloud_io import write_cloud
+ from diagnostics import diagnostic_sets
++from normalization import reference_scales, region_measure
+ 
+ 
+@@ -191,4 +192,7 @@
+             data['target_k_physical']=np.full((count,1),0 if name=='airfoil' else k,np.float32)
+             if name!='airfoil': data['target_ep_physical']=np.full((count,1),ep,np.float32)
++        if a.model=='ke' and not wall:
++            divisor=region_measure(geo,bool(c.get('normalize_interior_by_area',True)))
++            data['objective_area']=data['area']/divisor
+         write_cloud(a.out/'constraints'/name,data)
+         groups['constraints'][name]=count
+@@ -212,4 +216,7 @@
+           'note':'Geometric (non-RAD) preview, even for epoch > 0. RAD requires trained weights and PDE residuals. All pointwise lambdas are 1. NumPy mode approximates native outer boundary RNG and Warp precision.',
+           'mesh':gn.mesh.summary(),'parameters':params,'point_counts':groups}
++    if a.model=='ke':
++        info['pde_reference_scales']=dict(zip(('k_ref','ep_ref'),reference_scales(k,ep,c['pde_reference_mode'],c['pde_k_ref_factor'],c['pde_ep_ref_factor'])))
++        info['interior_loss_divisors']={'near':region_measure(gn,bool(c['normalize_interior_by_area'])), 'far':region_measure(gf,bool(c['normalize_interior_by_area']))}
+     (a.out/'manifest.json').write_text(json.dumps(info,indent=2)+'\n')
+     (a.out/'preview_config.yaml').write_text(yaml.safe_dump(cfg,sort_keys=False))
+--- M16/sampling_solver.py
++++ M17/sampling_solver.py
+@@ -10,4 +10,5 @@
+ from cloud_io import write_cloud
+ from diagnostics import record_diagnostics
++from gradient_diagnostics import record_gradient_norms
+ 
+ 
+@@ -30,4 +31,9 @@
+         self.last_refresh=-1
+         self.last_diagnostics=-1
++        self.last_gradient=-1
++        self.gradient_enabled=bool(cfg.custom.get('gradient_diagnostics_enabled',False))
++        self.gradient_interval=int(cfg.custom.get('gradient_diagnostics_interval',1000))
++        if self.gradient_enabled and (not bool(cfg.custom.get('diagnostics_enabled',False)) or self.gradient_interval<1 or self.gradient_interval%int(cfg.training.rec_inference_freq) or int(cfg.custom.gradient_batch_size)<1):
++            raise ValueError('Gradient diagnostics require enabled fixed diagnostics, positive chunk and interval multiple of inference frequency')
+         self.diagnostics_enabled=bool(cfg.custom.get('diagnostics_enabled',False))
+         if self.diagnostics_enabled and 'np' not in cfg.save_filetypes:
+@@ -62,4 +68,7 @@
+             record_diagnostics(self.network_dir,step)
+             self.last_diagnostics=step
++        if self.gradient_enabled and self.is_training_run and step%self.gradient_interval==0 and step!=self.last_gradient:
++            record_gradient_norms(self.domain,self.caches,self.cfg,self.network_dir,step)
++            self.last_gradient=step
+         if not self.is_training_run or not refresh_due(step,self.interval) or step==self.last_refresh:
+             return result

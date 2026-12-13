@@ -1,0 +1,42 @@
+{
+  "key": "M01e",
+  "index": 37,
+  "path": "models/NS/M01e",
+  "source": "giannakos/old/rest/airfoil_pinn_b/naca",
+  "entry": "airfoil.py",
+  "group": "NS",
+  "title": "Boundary and momentum weights",
+  "previous": "models/NS/M01c",
+  "reason": "Increase the wall velocity penalty and streamwise momentum weight. Inspect the speed at the wall as well as pressure. A rotation-sign inconsistency in this geometry implementation affects nonzero incidence, while the zero-angle test cannot expose it.",
+  "reynolds": 50000,
+  "force": {
+    "CD_pressure_polygon": 0.019125092855611103,
+    "CL_pressure_polygon": -0.04933463427287027,
+    "speed_rms": 0.0028167518321424723,
+    "nonfinite": 0,
+    "step_from_path": null,
+    "p_inf_upstream_mean": null
+  },
+  "history": {
+    "k": "Thesis/backup25526/airfoil_pinn_b/naca",
+    "step": "84000",
+    "cd": "0.019136880578662127",
+    "cl": "0.049419474336003695",
+    "cdp": "0.019150426375786355",
+    "cdv": "-0.000013545797124226872",
+    "frac": "-0.07078372605476052",
+    "wf_Cd": "",
+    "wf_Cl": "",
+    "wf_visc_pct": "",
+    "ref": "0.016147902001473077",
+    "method": "Sandia Table 2, log-Re interpolation 40000–80000"
+  },
+  "source_hashes": {
+    "airfoil.py": "0c1c2d823245fbc61c2b944c6c461b57bb11a03753512c15f1f98ea67f9f96a3",
+    "custom_airfoil_geometry.py": "e628e1dd239f74c8db0ddc8a232ca9cde48c27e9ab140daa9ef768f5e0e16f63",
+    "conf/config.yaml": "5e3c04e49b7e6396459744bc7a7dc078d48341653e9094da3ae9629700998924"
+  },
+  "snapshot": "outputs/airfoil/inferencers/near_field_1.vtp",
+  "loss_rows": 846,
+  "monitors": 0
+}

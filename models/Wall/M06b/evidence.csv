@@ -1,0 +1,4 @@
+role,file,sha256
+near,giannakos/old/0012_0deg/ke_wf/ree6_2/outputs/airfoil_ke_wf/network_checkpoint/inferencers/near_field_1.vtp,29a7c08617fd9af71c73f66fb1a868b04938510ff9721ea770dcbfbeb6e0960c
+far,giannakos/old/0012_0deg/ke_wf/ree6_2/outputs/airfoil_ke_wf/network_checkpoint/inferencers/far_field_1.vtp,2f5d3d0a5bd2b92c524720ce234d6c92698067be09983e296059e14767338334
+boundary,giannakos/old/0012_0deg/ke_wf/ree6_2/outputs/airfoil_ke_wf/network_checkpoint/inferencers/boundary_1.vtp,3db9be577bae5bc386a5c64585444f49535a5bb8af96e3c6e12a6f60e4592966

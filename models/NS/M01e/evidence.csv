@@ -1,0 +1,4 @@
+role,file,sha256
+near,giannakos/old/rest/airfoil_pinn_b/naca/outputs/airfoil/inferencers/near_field_1.vtp,6d8e180f985a54e178d6a7e9eec4daf7e8a910469d76c35cdf8b4657c676a9c5
+far,giannakos/old/rest/airfoil_pinn_b/naca/outputs/airfoil/inferencers/far_field_1.vtp,3b650bce91a80b6339c084c984dfbbdb73235a34fc422f2c4c6dad647fe13e75
+boundary,giannakos/old/rest/airfoil_pinn_b/naca/outputs/airfoil/inferencers/boundary_1.vtp,6f6c449958a49ef9b011de622775a507136de255fa1805a0663d5f03a4ea6834

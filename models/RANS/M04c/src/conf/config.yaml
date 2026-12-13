@@ -1,0 +1,43 @@
+defaults:
+  - physicsnemo_default
+  - optimizer: adam
+  - scheduler: tf_exponential_lr
+  - loss: custom-aggregator  # Εδώ καλείς πλέον τον aggregator
+  - _self_
+
+arch:
+  fully_connected:
+    arch_type: fully_connected
+    layer_size: 512
+    nr_layers: 6
+    skip_connections: false
+    activation_fn: silu
+    adaptive_activations: false
+    weight_norm: true
+
+scheduler:
+  decay_rate: 0.95
+  decay_steps: 8000
+
+optimizer:
+  lr: 1e-4
+
+training:
+  rec_results_freq: 1000
+  rec_constraint_freq: 10000
+  max_steps: 400000
+
+batch_size:
+  # Τα όρια παραμένουν σταθερά όπως ζήτησες
+  inlet: 640
+  outlet: 640
+  top_bot: 640
+  airfoil: 512
+
+  # Ανακατανμή των 13.000 εσωτερικών σημείων:
+  interior_far_field: 1500   # Δραστική μείωση (από 6000)
+  interior_near_field: 4000  # Μείωση (από 7000) καθώς απομονώσαμε το tight και το wake
+  interior_tight_field: 5000 # Μέγιστη πυκνότητα γύρω από την αεροτομή NACA0012
+  interior_wake_field: 2500  # Υψηλή πυκνότητα για την καταγραφή των στροβίλων πίσω από την αεροτομή
+
+cuda_graphs: False

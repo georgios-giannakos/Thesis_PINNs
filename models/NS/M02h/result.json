@@ -1,0 +1,29 @@
+{
+  "key": "M02h",
+  "index": 40,
+  "path": "models/NS/M02h",
+  "source": "giannakos/old/rest/airfoil_pinn_ree6_xx12/naca",
+  "entry": "airfoil.py",
+  "group": "NS",
+  "title": "Camber range at one million",
+  "previous": "models/NS/M02e",
+  "reason": "Expand the training range to camber up to 0.06. The symmetric member remains a common diagnostic. Its agreement alone provides no evidence of accuracy on the cambered sections.",
+  "reynolds": 1000000,
+  "force": {
+    "CD_pressure_polygon": 0.015934617683205754,
+    "CL_pressure_polygon": -0.08263347401288143,
+    "speed_rms": 0.007458256557583809,
+    "nonfinite": 0,
+    "step_from_path": null,
+    "p_inf_upstream_mean": null
+  },
+  "history": null,
+  "source_hashes": {
+    "airfoil.py": "fc416a58a6da744408c3c3f778ba9d27ecfc728fd45260bdfbb1dc622ed9a01d",
+    "custom_airfoil_geometry.py": "e628e1dd239f74c8db0ddc8a232ca9cde48c27e9ab140daa9ef768f5e0e16f63",
+    "conf/config.yaml": "d34bce900b53d1123997a0951fe84413e2da40d38ae916899a153f5c4e2ad258"
+  },
+  "snapshot": "outputs/airfoil/inferencers/near_field_1.vtp",
+  "loss_rows": 4012,
+  "monitors": 0
+}

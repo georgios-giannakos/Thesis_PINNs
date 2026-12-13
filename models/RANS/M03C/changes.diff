@@ -1,0 +1,9 @@
+--- M03/conf/config.yaml
++++ M03C/conf/config.yaml
+@@ -3,5 +3,5 @@
+   - optimizer: adam
+   - scheduler: tf_exponential_lr
+-  - loss: custom-aggregator  # Εδώ καλείς πλέον τον aggregator
++  - loss: custom-aggregator  # Use the custom aggregator
+   - _self_
+ 

@@ -1,0 +1,9 @@
+--- M01a/conf/config.yaml
++++ M01b/conf/config.yaml
+@@ -20,5 +20,5 @@
+       - fully_connected
+   - scheduler: tf_exponential_lr
+-  - optimizer: adam  #adam until step 120000, then change to L-BFGS
++  - optimizer: bfgs  #adam until step 100000, then change to L-BFGS
+   - loss: sum
+   - _self_

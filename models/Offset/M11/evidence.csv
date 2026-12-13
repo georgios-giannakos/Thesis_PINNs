@@ -1,0 +1,3 @@
+role,file,sha256
+near,giannakos/old/ver4/network_checkpoint_version4/constraints/interior_near_field.vtp,979ed13a8ef8c44301cc539c2265c250eb5165ae41b3658819a8a3b80dfb7f5a
+far,giannakos/old/ver4/network_checkpoint_version4/constraints/interior_far_field.vtp,ed2dba85a28479a1012e6a2f21ff20c7500dd4268e795a7f24f33d98c17dc347

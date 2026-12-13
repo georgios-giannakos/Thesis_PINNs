@@ -1,0 +1,44 @@
+--- M03/airfoil_ke.py
++++ M05/airfoil_ke.py
+@@ -90,5 +90,5 @@
+     u_inlet = 1.0
+     chord = 1.0
+-    reynolds_number = 1e6
++    reynolds_number = 1e7
+     nu = u_inlet * chord / reynolds_number  # Kinematic viscosity
+ 
+@@ -106,22 +106,12 @@
+     flow_net = instantiate_arch(
+         input_keys=input_keys_list,
+-        output_keys=[Key("u"), Key("v")],
+-        cfg=cfg.arch.fully_connected,
+-    )
+-    p_net = instantiate_arch(
+-        input_keys=input_keys_list,
+-        output_keys=[Key("p")],
++        output_keys=[Key("u"), Key("v"), Key("p")],
+         cfg=cfg.arch.fully_connected,
+     )
+     
+     # Note: Networks output k_star and ep_star. Positivity constraints are applied below.
+-    k_net = instantiate_arch(
++    ke_net = instantiate_arch(
+         input_keys=input_keys_list,
+-        output_keys=[Key("k_star")],
+-        cfg=cfg.arch.fully_connected,
+-    )
+-    ep_net = instantiate_arch(
+-        input_keys=input_keys_list,
+-        output_keys=[Key("ep_star")],
++        output_keys=[Key("k_star"), Key("ep_star")],
+         cfg=cfg.arch.fully_connected,
+     )
+@@ -138,7 +128,5 @@
+         + [Node.from_sympy(Min(log(1 + exp(Symbol("ep_star"))) + 1e-4, 180), "ep")]
+         + [flow_net.make_node(name="flow_network")]
+-        + [p_net.make_node(name="p_network")]
+-        + [k_net.make_node(name="k_network")]
+-        + [ep_net.make_node(name="ep_network")]
++        + [ke_net.make_node(name="ke_network")]
+     )
+ 

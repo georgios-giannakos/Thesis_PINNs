@@ -1,0 +1,7 @@
+source,line,step,loss
+logloss.log,56,49000,0.003159
+logloss.log,57,49100,0.004521
+logloss.log,58,49200,0.005815
+logloss.log,59,49300,0.003708
+logloss.log,60,49400,0.005322
+logloss.log,61,49500,0.006828

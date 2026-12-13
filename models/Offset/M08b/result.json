@@ -1,0 +1,30 @@
+{
+  "key": "M08b",
+  "index": 42,
+  "path": "models/Offset/M08b",
+  "source": "giannakos/old/ver2/B",
+  "entry": "airfoil_ke_wf_B.py",
+  "group": "Offset",
+  "title": "Ver2 B · reversed offset",
+  "previous": "models/Offset/M08a",
+  "reason": "Revisit the normal direction for the wall-law evaluation. The plus sign applied to a fluid-outward normal moves the sample into the solid. Aerodynamic conclusions require correction of this geometric error.",
+  "reynolds": 1000000,
+  "force": {
+    "CD_pressure_polygon": 0.010506431067947134,
+    "CL_pressure_polygon": -0.004316754698753769,
+    "speed_rms": 0.004440851975232363,
+    "nonfinite": 0,
+    "step_from_path": null,
+    "p_inf_upstream_mean": null
+  },
+  "history": null,
+  "source_hashes": {
+    "airfoil_ke_wf_B.py": "138087e6330a0af21c605f62f837ed85c7b11cdebd3bd96afd812eea34b50c47",
+    "custom_airfoil_geometry.py": "5b0cab3b225eb6543413cf42b3d576b62e9bbdc5fc7f3283704fe309ad0c5613",
+    "custom_k_ep_ls.py": "c1a41eee4cbb388324bbae58ee128faeb65a6818e9bc882ccb1711268ed957a8",
+    "conf/config.yaml": "618c9b4d0f58ae7cda190b64c918213b6ca4b7dcb925cf9b098a6ff4b9d49482"
+  },
+  "snapshot": "outputs/airfoil_ke_wf_B/network_checkpoint/inferencers/near_field_1.vtp",
+  "loss_rows": 0,
+  "monitors": 0
+}

@@ -1,0 +1,528 @@
+--- M09g/airfoil_ke_wf.py
++++ M10/airfoil_ke_wf.py
+@@ -1,8 +1,9 @@
+ # SPDX-License-Identifier: Apache-2.0
+-"""NACA0012 PINN: three-stage high-Re RANS k-epsilon / equilibrium L-S wall model.
+-
+-Keep original six constraint names and 28 inferencers. No internal arbitrary
+-loss weights: every lambda_weighting is 1 and the sum aggregator is used.
+-See RUN_NOTES.md for limitations, usage, and source correspondence.
++"""NACA0012 PINN: three-stage RANS k-epsilon / composite wall-flux model.
++
++All training constraints use online geometry samples. Boundary P enforces a
++normal-velocity condition and tangential stress; the velocity log-law is a
++diagnostic, not a second independent tangential momentum condition.
++All lambda weights remain exactly 1. See README.md for validation limits.
+ """
+ import numpy as np
+@@ -14,5 +15,5 @@
+ from physicsnemo.sym.domain import Domain
+ from physicsnemo.sym.domain.constraint import (
+-    PointwiseBoundaryConstraint, PointwiseConstraint, PointwiseInteriorConstraint,
++    PointwiseBoundaryConstraint, PointwiseInteriorConstraint,
+ )
+ from physicsnemo.sym.domain.inferencer import PointwiseInferencer
+@@ -29,10 +30,14 @@
+ from custom_k_ep_ls import kEpsilon, kEpsilonLSWF, InitialProfiles
+ from wall_geometry import make_wall_points
++from dynamic_sampling import (
++    CachedGeometry, FarSeedGeometry, OffsetWallGeometry, ResolvedNearGeometry,
++    refresh_due,
++)
+ 
+ C_MU = 0.09
+ RESIDUALS = ('continuity', 'momentum_x', 'momentum_y', 'k_equation', 'ep_equation')
+ WALL_RESIDUALS = (
+-    'velocity_wall_normal_wf', 'velocity_wall_parallel_wf',
+-    'ep_wf', 'wall_shear_stress_wf', 'y_plus_low_wf', 'y_plus_high_wf',
++    'velocity_wall_normal_wf', 'ep_wf', 'wall_shear_stress_wf',
++    'k_normal_gradient_wf',
+ )
+ 
+@@ -59,4 +64,20 @@
+         return {s: 1.0 for s in outvar}
+     return {s: np.ones((n, 1), dtype=np.float32) for s in outvar}
++
++
++class InferenceScheduledResamplingSolver(Solver):
++    """Refresh training point clouds at the existing inference checkpoints."""
++
++    def __init__(self, cfg, domain, cached_geometries, refresh_interval):
++        self._cached_geometries = cached_geometries
++        self._refresh_interval = refresh_interval
++        super().__init__(cfg, domain)
++
++    def record_inferencers(self, step):
++        if refresh_due(step, self._refresh_interval):
++            for geometry in self._cached_geometries:
++                geometry.reset()
++            print(f'Resampled training collocation batches at step {step}')
++        return super().record_inferencers(step)
+ 
+ 
+@@ -71,4 +92,26 @@
+     if not (0.0 < yplus_min < yplus_max):
+         raise ValueError('Require 0 < custom.yplus_min < custom.yplus_max')
++    inference_sets = int(OmegaConf.select(cfg, 'custom.inference_sets', default=7))
++    if not (1 <= inference_sets <= 7):
++        raise ValueError('custom.inference_sets must be between 1 and 7')
++    resample_every = int(OmegaConf.select(
++        cfg, 'custom.resample_interval_steps', default=1000,
++    ))
++    if resample_every <= 0:
++        raise ValueError('custom.resample_interval_steps must be positive')
++    inference_every = int(OmegaConf.select(
++        cfg, 'training.rec_inference_freq', default=1000,
++    ))
++    if inference_every != resample_every:
++        raise ValueError(
++            'training.rec_inference_freq must equal '
++            'custom.resample_interval_steps for step-synchronized resampling'
++        )
++    cached_training_geometries = []
++
++    def training_geometry(source):
++        cached = CachedGeometry(source)
++        cached_training_geometries.append(cached)
++        return cached
+ 
+     u_inf, chord, rho, Re = 1.0, 1.0, 1.0, 1e6
+@@ -159,5 +202,5 @@
+     domain = Domain()
+     inlet = PointwiseBoundaryConstraint(
+-        nodes=nodes, geometry=inlet_geom,
++        nodes=nodes, geometry=training_geometry(inlet_geom),
+         outvar={'u': u_inf, 'v': 0.0,
+                 'k_star': float(np.log(k_in/k_ref)),
+@@ -165,10 +208,12 @@
+         lambda_weighting={'u': 1.0, 'v': 1.0, 'k_star': 1.0, 'ep_star': 1.0},
+         batch_size=cfg.batch_size.inlet, parameterization=parameterization,
++        fixed_dataset=False,
+     )
+     domain.add_constraint(inlet, 'inlet')
+     outlet = PointwiseBoundaryConstraint(
+-        nodes=nodes, geometry=outlet_geom, outvar={'p': 0.0},
++        nodes=nodes, geometry=training_geometry(outlet_geom), outvar={'p': 0.0},
+         lambda_weighting={'p': 1.0},
+         batch_size=cfg.batch_size.outlet, parameterization=parameterization,
++        fixed_dataset=False,
+     )
+     domain.add_constraint(outlet, 'outlet')
+@@ -185,8 +230,9 @@
+     tb = zero_outvar(('v', 'u_y_bc', 'p_y_bc', 'k_y_bc', 'ep_y_bc'))
+     domain.add_constraint(PointwiseBoundaryConstraint(
+-        nodes=bc_nodes, geometry=channel,
++        nodes=bc_nodes, geometry=training_geometry(channel),
+         criteria=Or(Eq(y, ymax), Eq(y, ymin)),
+         outvar=tb, lambda_weighting=unity_weights(tb),
+         batch_size=cfg.batch_size.top_bot, parameterization=parameterization,
++        fixed_dataset=False,
+     ), 'top_bot')
+ 
+@@ -197,61 +243,25 @@
+     )
+ 
+-    # Static rejection of points below P. This matters because the custom
+-    # AirfoilInChannel.sample_interior accepts 'criteria' but does NOT apply it
+-    # to the returned Warp samples. A criteria=... would silently be ineffective.
+-    near_raw = volume_near_field.sample_interior(
+-        max(4*cfg.batch_size.interior_near_field, 10000),
+-        rand_seed=17, parameterization=parameterization,
+-    )
+-    acceptable = np.asarray(near_raw['sdf']).reshape(-1) >= delta_y
+-    enough = int(np.count_nonzero(acceptable))
+-    if enough < cfg.batch_size.interior_near_field:
+-        raise RuntimeError(f'Only {enough} resolved near-field points; '
+-                           'increase near-field sampling pool')
+-    near_input = {
+-        key: np.asarray(near_raw[key], dtype=np.float32)[acceptable]
+-        for key in ('x', 'y', 'alpha', 'camber', 'thickness')
+-    }
+-    sd = np.asarray(near_raw['sdf'], dtype=np.float64)[acceptable]
+-    k_profile = k_in + (k_wall_seed-k_in)*np.exp(-sd/0.07)
+-    ep_profile = ep_in + (ep_wall_seed-ep_in)*np.exp(-sd/0.035)
+-    near_input['k_seed_log'] = np.log(k_profile/k_ref).astype(np.float32)
+-    near_input['ep_seed_log'] = np.log(ep_profile/ep_ref).astype(np.float32)
+-    # Every collocation point used for the near-field PDE is >= delta_y.
+-    print(f'Resolved near-field collocation: {enough}; '
+-          f'filtered {len(acceptable)-enough} below P')
+-    near_N = len(near_input['x'])
+-
+-    # Sample far-field points outside the near-field box.
+-    far_raw = channel.sample_interior(
+-        max(cfg.batch_size.interior_far_field, 10000),
+-        criteria=Or(
+-            x <= near_xmin,
+-            x >= near_xmax,
+-            y <= near_ymin,
+-            y >= near_ymax,
+-        ),
+-        quasirandom=True,
+-        parameterization=parameterization,
+-    )
+-
+-    far_input = {
+-        key: np.asarray(far_raw[key], dtype=np.float32)
+-        for key in ('x', 'y', 'alpha', 'camber', 'thickness')
+-    }
+-
+-    # Initialize the far-field turbulence to free-stream values.
+-    far_N = len(far_input['x'])
+-
+-    far_input['k_seed_log'] = np.full(
+-        (far_N, 1),
+-        np.log(k_in / k_ref),
+-        dtype=np.float32,
+-    )
+-
+-    far_input['ep_seed_log'] = np.full(
+-        (far_N, 1),
+-        np.log(ep_in / ep_ref),
+-        dtype=np.float32,
++    # Geometry adapters generate new points whenever PhysicsNeMo requests a
++    # batch. In particular, the original Warp near-field geometry ignores the
++    # interior criteria, so an explicit fresh-sample SDF rejection is required.
++    far_criteria = Or(
++        x <= near_xmin, x >= near_xmax,
++        y <= near_ymin, y >= near_ymax,
++    )
++    near_geometry = ResolvedNearGeometry(
++        volume_near_field, delta_y, k_in, ep_in,
++        k_wall_seed, ep_wall_seed, k_ref, ep_ref,
++    )
++    far_init_geometry = FarSeedGeometry(
++        channel, far_criteria, k_in, ep_in, k_ref, ep_ref,
++    )
++    wall_geometry = OffsetWallGeometry(
++        volume_near_field, parameterization, delta_y, seed=2303,
++    )
++    wall_seed_geometry = OffsetWallGeometry(
++        volume_near_field, parameterization, delta_y,
++        k_wall_seed=k_wall_seed, ep_wall_seed=ep_wall_seed,
++        k_ref=k_ref, ep_ref=ep_ref, seed=2357,
+     )
+ 
+@@ -265,13 +275,12 @@
+         )
+ 
+-        near_targets = zero_outvar(near_init_names, near_N)
+-
+         domain.add_constraint(
+-            PointwiseConstraint.from_numpy(
+-                nodes=nodes,
+-                invar=near_input,
+-                outvar=near_targets,
+-                lambda_weighting=unity_weights(near_targets, near_N),
++            PointwiseInteriorConstraint(
++                nodes=nodes, geometry=training_geometry(near_geometry),
++                outvar=zero_outvar(near_init_names),
++                lambda_weighting=unity_weights(near_init_names),
+                 batch_size=cfg.batch_size.interior_near_field,
++                parameterization=parameterization,
++                fixed_dataset=False,
+             ),
+             'interior_near_init',
+@@ -285,54 +294,72 @@
+         )
+ 
+-        far_targets = zero_outvar(far_init_names, far_N)
+-
+         domain.add_constraint(
+-            PointwiseConstraint.from_numpy(
+-                nodes=nodes,
+-                invar=far_input,
+-                outvar=far_targets,
+-                lambda_weighting=unity_weights(far_targets, far_N),
++            PointwiseInteriorConstraint(
++                nodes=nodes, geometry=training_geometry(far_init_geometry),
++                outvar=zero_outvar(far_init_names),
++                lambda_weighting=unity_weights(far_init_names),
+                 batch_size=cfg.batch_size.interior_far_field,
++                parameterization=parameterization,
++                fixed_dataset=False,
+             ),
+             'interior_far_init',
+         )
+-        # Extra initialization-only samples at P prevent the wall-layer seed
+-        # from being underrepresented in uniform volume collocation.
+-        seed_invar = dict(wall_invar)
+-        nwall = len(seed_invar['x'])
+-        seed_invar['k_seed_log'] = np.full((nwall,1), np.log(k_wall_seed/k_ref), np.float32)
+-        seed_invar['ep_seed_log'] = np.full((nwall,1), np.log(ep_wall_seed/ep_ref), np.float32)
+-        wall_init_targets = zero_outvar(('k_init', 'ep_init'), nwall)
+-        domain.add_constraint(PointwiseConstraint.from_numpy(
+-            nodes=nodes, invar=seed_invar, outvar=wall_init_targets,
+-            lambda_weighting=unity_weights(wall_init_targets,nwall),
++        # Seed k/epsilon at newly generated wall-function points P.
++        wall_init_targets = ('k_init', 'ep_init')
++        domain.add_constraint(PointwiseBoundaryConstraint(
++            nodes=nodes, geometry=training_geometry(wall_seed_geometry),
++            outvar=zero_outvar(wall_init_targets),
++            lambda_weighting=unity_weights(wall_init_targets),
+             batch_size=cfg.batch_size.airfoil,
++            parameterization=parameterization,
++            fixed_dataset=False,
+         ), 'wall_initialization')
+ 
+     if stage in ('mixed', 'physics'):
+-        wv = zero_outvar(WALL_RESIDUALS, len(wall_invar['x']))
+-        domain.add_constraint(PointwiseConstraint.from_numpy(
+-            nodes=nodes, invar=wall_invar, outvar=wv,
+-            lambda_weighting=unity_weights(wv, len(wall_invar['x'])),
++        domain.add_constraint(PointwiseBoundaryConstraint(
++            nodes=nodes, geometry=training_geometry(wall_geometry),
++            outvar=zero_outvar(WALL_RESIDUALS),
++            lambda_weighting=unity_weights(WALL_RESIDUALS),
+             batch_size=cfg.batch_size.airfoil,
++            parameterization=parameterization,
++            fixed_dataset=False,
+         ), 'airfoil')
+ 
+         domain.add_constraint(PointwiseInteriorConstraint(
+-            nodes=nodes, geometry=channel, outvar=zero_outvar(RESIDUALS),
++            nodes=nodes, geometry=training_geometry(channel),
++            outvar=zero_outvar(RESIDUALS),
+             lambda_weighting=unity_weights(RESIDUALS),
+             batch_size=cfg.batch_size.interior_far_field,
+-            criteria=Or(x <= near_xmin, x >= near_xmax,
+-                        y <= near_ymin, y >= near_ymax),
++            criteria=far_criteria,
+             parameterization=parameterization,
++            fixed_dataset=False,
+         ), 'interior_far_field')
+-        near_targets = zero_outvar(RESIDUALS, near_N)
+-        domain.add_constraint(PointwiseConstraint.from_numpy(
+-            nodes=nodes, invar=near_input, outvar=near_targets,
+-            lambda_weighting=unity_weights(near_targets, near_N),
++        domain.add_constraint(PointwiseInteriorConstraint(
++            nodes=nodes, geometry=training_geometry(near_geometry),
++            outvar=zero_outvar(RESIDUALS),
++            lambda_weighting=unity_weights(RESIDUALS),
+             batch_size=cfg.batch_size.interior_near_field,
++            parameterization=parameterization,
++            fixed_dataset=False,
+         ), 'interior_near_field')
+ 
+-    # 28 original inferencer titles. Boundary_x is the actual solid surface;
+-    # airfoil is the offset constraint P. Diagnostic 'AirfoilWallAtP' is extra.
++    # Build all stage-specific constraint graphs, then check the online
++    # geometry and exit without a solver/optimizer run when requested.
++    if bool(OmegaConf.select(cfg, 'custom.preflight_only', default=False)):
++        online_near = near_geometry.sample_interior(64, parameterization=parameterization)
++        online_wall = wall_geometry.sample_boundary(64, parameterization=parameterization)
++        online_far = far_init_geometry.sample_interior(64, parameterization=parameterization)
++        assert np.all(online_near['sdf'] >= delta_y)
++        assert np.all(online_wall['normal_distance'] > 0)
++        assert np.all((online_far['x'] <= near_xmin)
++                      | (online_far['x'] >= near_xmax)
++                      | (online_far['y'] <= near_ymin)
++                      | (online_far['y'] >= near_ymax))
++        print('PREFLIGHT OK: constraint graphs constructed; online '
++              'near/P/far samples accepted; no training started')
++        return
++
++    # Preserve the four original inferencer title families and their indices.
++    # Boundary_x samples the solid; airfoil trains on displaced points P.
+     inferencer_id = 0
+ 
+@@ -374,12 +401,6 @@
+         inferencer_id += 1
+ 
+-    add_inferencer()
+-#    rng = np.random.default_rng(42)
+-#    for _ in range(6):
+-#        add_inferencer(
+-#            alpha_inference=rng.uniform(0.0,0.0),
+-#            camber_inference=rng.uniform(0.0,0.0),
+-#            thickness_inference=rng.uniform(0.12,0.12),
+-#        )
++    for _ in range(inference_sets):
++        add_inferencer()
+ 
+     # Dedicated P-point diagnostics. PointwiseInferencer evaluates under
+@@ -391,5 +412,7 @@
+         output_names=['u','v','p','k','ep','u_tau','y_plus_wall',
+                       'normal_distance', 'normal_x','normal_y',
+-                      'tangent_x','tangent_y'],
++                      'tangent_x','tangent_y','wall_velocity_t',
++                      'wall_velocity_n','wall_tau_model','wall_uplus_model',
++                      'wall_ep_target','velocity_wall_parallel_wf'],
+         batch_size=512, plotter=InferencerPlotter(),
+     ), 'AirfoilWallAtP')
+@@ -399,5 +422,5 @@
+     domain.add_monitor(PointwiseMonitor(
+         invar=wall_invar,
+-        output_names=['k','ep','u_tau','y_plus_wall'],
++        output_names=['k','ep','u_tau','y_plus_wall','wall_velocity_t'],
+         metrics={
+             'wall_k_mean': lambda var: torch.mean(var['k']),
+@@ -411,4 +434,8 @@
+             'wall_y_plus_above_log_layer_fraction': lambda var:
+                 torch.mean((var['y_plus_wall'] > yplus_max).float()),
++            'wall_reverse_flow_fraction': lambda var:
++                torch.mean((var['wall_velocity_t'] < 0.0).float()),
++            'wall_tangential_velocity_mean': lambda var:
++                torch.mean(var['wall_velocity_t']),
+         },
+         nodes=nodes,
+@@ -417,6 +444,16 @@
+     print(f'All lambda weights exactly 1; phase={stage}; '
+           f'k_in={k_in:.5e}; ep_in={ep_in:.5e}')
+-    print(f'Log-layer validity guard (soft): {yplus_min:g} <= y+ <= {yplus_max:g}')
+-    Solver(cfg, domain).solve()
++    # Ignore samples used to discover graph keys during construction.
++    # Future resets are tied to real solver step numbers via inferencer events.
++    for cached in cached_training_geometries:
++        cached.reset()
++    print(f'All training constraints resample at inference-recording steps '
++          f'{resample_every}, {2*resample_every}, ...; '
++          f'fixed monitoring y+ range=[{yplus_min:g},{yplus_max:g}]')
++    print('Composite wall flux: no hard y+ lower bound; '
++          'tangential velocity law is diagnostic only')
++    InferenceScheduledResamplingSolver(
++        cfg, domain, cached_training_geometries, resample_every,
++    ).solve()
+ 
+ 
+--- M09g/conf/config.yaml
++++ M10/conf/config.yaml
+@@ -10,5 +10,10 @@
+ 
+ custom:
+-  stage: initialize  # initialize -> mixed -> physics (see RUN.md)
++  stage: initialize  # initialize -> mixed -> physics (see README.md)
++  yplus_min: 30.0  # Monitoring threshold only; never imposed as a penalty.
++  yplus_max: 300.0 # Monitoring threshold only; never imposed as a penalty.
++  inference_sets: 7 # Retain original 28 inferencer filenames (4 families x 7).
++  preflight_only: false # Construct graphs/samplers and exit without training.
++  resample_interval_steps: 1000 # Refresh each constraint's collocation batch when inferencers are recorded.
+ jit: false
+ cuda_graphs: false
+@@ -18,5 +23,5 @@
+ optimizer:
+   lr: 1.0e-4
+-network_dir: network_checkpoint_ls
++network_dir: network_checkpoint_ls_v2
+ initialization_network_dir: ''
+ save_filetypes: "vtp"
+--- M09g/custom_airfoil_geometry.py
++++ M10/custom_airfoil_geometry.py
+@@ -516,5 +516,5 @@
+ 
+     # Precompute some trig values, to reduce duplicate computations
+-    sa = wp.sin(alpha)
++    sa = wp.sin(-alpha)
+     ca = wp.cos(alpha)
+ 
+--- M09g/custom_k_ep_ls.py
++++ M10/custom_k_ep_ls.py
+@@ -1,16 +1,14 @@
+ # SPDX-License-Identifier: Apache-2.0
+-"""Steady incompressible high-Re standard k-epsilon + equilibrium L-S wall functions.
++"""Steady incompressible RANS k-epsilon with a composite near-wall closure.
+ 
+-Launder-Spalding formulas adapted from NVIDIA PhysicsNeMo turbulent-channel
+-example, examples/turbulent_channel/2d/custom_k_ep_ls.py.
+-This airfoil adaptation uses the local tangent, complete RANS stress tensor,
+-and explicitly documented residual reference scales. All lambda weights = 1.
++The wall flux uses a smooth Reichardt-type viscous/log profile calibrated to
++the Launder-Spalding log intercept. At P, prescribe normal flow and tangential
++stress (Robin condition), not independent tangential Dirichlet and Neumann
++conditions for the same momentum equation. All explicit lambda weights = 1.
+ """
+-from sympy import Function, Symbol, Max, log, exp
++from sympy import Function, Symbol, Max, sqrt, exp
+ from physicsnemo.sym.eq.pde import PDE
++from wall_laws import C_MU as CMU, KAPPA, E, composite_u_plus, blended_epsilon
+ 
+-CMU = 0.09
+-KAPPA = 0.4187
+-E = 9.793
+ 
+ 
+@@ -67,11 +65,5 @@
+         utau = CMU**0.25 * k_ref**0.5 * exp(Symbol('k_star')/2)
+         yp = utau*d/nu
+-        loglaw = log(E*yp)
+-        # Work directly in log(y+) so the validity penalty retains a finite
+-        # derivative with respect to k_star even when k is extremely small.
+-        # This is a soft inequality, not a clipped y+ in the wall law.
+-        log_yp = log(CMU**0.25 * k_ref**0.5 * d / nu) + Symbol('k_star')/2
+-        yplus_low = Max(log(yplus_min) - log_yp, 0)
+-        yplus_high = Max(log_yp - log(yplus_max), 0)
++        u_plus = composite_u_plus(yp)
+         un = u*nx + v*ny
+         ut = u*tx + v*ty
+@@ -83,19 +75,33 @@
+             + ty * ((uy + vx)*nx + 2*vy*ny)
+         )
+-        # In equilibrium, U_t = u_tau*loglaw/KAPPA makes the original
+-        # Launder-Spalding shear target exactly u_tau**2. Using that identity
+-        # avoids division by loglaw near E*y+ = 1 during optimization.
+-        tau_target = utau**2
+-        ep_target = CMU**0.75 * k_ref**1.5 * exp(1.5*Symbol('k_star'))/(KAPPA*d)
++        # Wall traction from the off-wall velocity (not an imposed positive
++        # traction): tau = nu * U_t / d * (y_plus / U_plus).
++        # The low-y+ limit is nu*U_t/d; the log-law limit is
++        # u_tau*U_t/U_plus. Reverse flow therefore reverses the traction.
++        tau_target = (nu * ut / d) * (yp / (u_plus + 1.0e-12))
++        ep_target = blended_epsilon(k, nu, d, yp)
++        # The high-Re k-equation uses approximately zero normal k gradient at
++        # the wall; impose it at the truncated-domain boundary P.
++        k_n = nx*k.diff(x) + ny*k.diff(y)
+         self.equations = {
+             'velocity_wall_normal_wf': un/u_ref,
+-            'velocity_wall_parallel_wf': (ut - utau*loglaw/KAPPA)/u_ref,
++            # This is a DIAGNOSTIC, not an enforced boundary loss. Applying
++            # both a prescribed wall velocity and a wall traction overconstrains
++            # the tangential momentum equation.
++            'velocity_wall_parallel_wf': (
++                sqrt(ut**2 + 1.0e-16) - utau*u_plus
++            )/u_ref,
+             'ep_wf': (ep - ep_target)/ep_ref,
+             'wall_shear_stress_wf': (shear_t - tau_target)/shear_ref,
+-            # Enforce the modeled log-layer's admissible y+ interval without
+-            # replacing the actual y+ by an artificial clipped value.
+-            'y_plus_low_wf': yplus_low,
+-            'y_plus_high_wf': yplus_high,
+-            # No independent k_wf residual; utau is *derived* from k.
++            'k_normal_gradient_wf': k_n / (k_ref / d),
++            # These are monitoring outputs only; y+ is never forced into a
++            # log-layer interval at a stagnation or separation point.
++            'y_plus_low_wf': Max(yplus_min - yp, 0),
++            'y_plus_high_wf': Max(yp - yplus_max, 0),
++            'wall_velocity_t': ut,
++            'wall_velocity_n': un,
++            'wall_tau_model': tau_target,
++            'wall_uplus_model': u_plus,
++            'wall_ep_target': ep_target,
+         }
+ 
+--- M09g/wall_geometry.py
++++ M10/wall_geometry.py
+@@ -33,5 +33,6 @@
+ 
+ 
+-def make_wall_points(geometry, parameterization, count, delta_y, seed=23):
++def make_wall_points(geometry, parameterization, count, delta_y, seed=23,
++                     verbose=True):
+     """Sample, project and return P at positive outward normal distance delta_y.
+ 
+@@ -44,5 +45,5 @@
+         n = max(2 * count, 512)
+         raw = geometry.sample_boundary(
+-            n_points=n, rand_seed=seed + attempt * 1237,
++            n_points=n, rand_seed=(seed + attempt * 1237) % 2147483647,
+             parameterization=parameterization,
+         )
+@@ -80,6 +81,7 @@
+     out['thickness'] = np.full((count, 1), 0.12, np.float32)
+     # Stored normal_x/y are from FLUID INTO SOLID, matching AirfoilInChannel.
+-    print(f'Wall points P: {count} valid / {total} candidates; '
+-          f'distance range=[{out["normal_distance"].min():.8g}, '
+-          f'{out["normal_distance"].max():.8g}] m')
++    if verbose:
++        print(f'Wall points P: {count} valid / {total} candidates; '
++              f'distance range=[{out["normal_distance"].min():.8g}, '
++              f'{out["normal_distance"].max():.8g}] m')
+     return out

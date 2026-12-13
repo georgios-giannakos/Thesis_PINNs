@@ -1,0 +1,77 @@
+--- M01a/airfoil.py
++++ M01c/airfoil.py
+@@ -307,14 +307,8 @@
+     ##############
+     # Solver
+-    ##############
+-    
+-
++    #############
+     slv = Solver(cfg, domain)
+     slv.solve()
+ 
+-    # Αναγκάζουμε την καταγραφή των αποτελεσμάτων
+-    
+-    print("Triggering manual evaluation for ParaView...")
+-    slv.eval()
+ 
+ if __name__ == "__main__":
+--- M01a/conf/config.yaml
++++ M01c/conf/config.yaml
+@@ -20,24 +20,10 @@
+       - fully_connected
+   - scheduler: tf_exponential_lr
+-  - optimizer: adam  #adam until step 120000, then change to L-BFGS
++  - optimizer: adam
+   - loss: sum
+   - _self_
+ 
+-
+-    ##############            add the following at step 120000           ##################
+-
+-    #optimizer:
+-    #  lr: 1.0
+-    #  max_iter: 3000          # Τεράστιο νούμερο: Επιτρέπουμε έως 3000 sub-steps
+-    #  max_eval: 3500          # Πάντα λίγο παραπάνω από το max_iter
+-    #  history_size: 50        # Κράτα το στο 50 για να μην τερματίσει η VRAM στην 4500
+-    #  tolerance_grad: 1e-9    # Πολύ αυστηρό: Μην σταματήσεις αν δεν μηδενιστεί το residual
+-    #  tolerance_change: 1e-12 # Πολύ αυστηρό: Συνέχισε όσο αλλάζουν έστω και ελάχιστα τα βάρη
+-    #  line_search_fn: strong_wolfe
+-
+-    #########################################################################################
+-
+ scheduler:
+-  decay_rate: 0.95
++  decay_rate: 0.98
+   decay_steps: 2000
+ 
+@@ -45,5 +31,5 @@
+   rec_results_freq : 1000
+   rec_constraint_freq: 10000
+-  max_steps : 100000
++  max_steps : 1000000
+ 
+ batch_size:
+@@ -51,9 +37,9 @@
+   outlet: 512
+   top_bot: 512
+-  airfoil: 640
+-  interior_far_field: 7000
+-  interior_near_field: 7000
++  airfoil: 1280
++  interior_far_field: 12800
++  interior_near_field: 12800
+ 
+-cuda_graphs: False
++cuda_graphs: True
+   ##run_mode: eval
+ jit: false
+--- M01a/custom_airfoil_geometry.py
++++ M01c/custom_airfoil_geometry.py
+@@ -516,5 +516,5 @@
+ 
+     # Precompute some trig values, to reduce duplicate computations
+-    sa = wp.sin(-alpha) # lets hope this "-" was all that is  missing
++    sa = wp.sin(alpha)
+     ca = wp.cos(alpha)
+ 

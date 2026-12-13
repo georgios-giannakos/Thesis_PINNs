@@ -1,0 +1,16 @@
+--- M06e/airfoil_ke_wf.py
++++ M07a/airfoil_ke_wf.py
+@@ -173,5 +173,5 @@
+         input_keys=input_keys_list,
+         output_keys=[Key("p")],
+-        cfg=cfg.arch.fully_connected,
++        cfg=cfg.arch.fourier,
+     )
+     k_net = instantiate_arch(
+@@ -260,5 +260,5 @@
+         geometry=channel,
+         outvar={"u": u_inlet, "v": 0, "k": k_inlet_val, "ep": ep_inlet_val},
+-        lambda_weighting={"u": 1000, "v": 100, "k": 10, "ep": 1},
++        lambda_weighting={"u": 10, "v": 1000, "k": 1, "ep": 1},
+         batch_size=cfg.batch_size.top_bot,
+         parameterization=parameterization,

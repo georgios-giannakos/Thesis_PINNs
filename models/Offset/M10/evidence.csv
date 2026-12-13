@@ -1,0 +1,3 @@
+role,file,sha256
+near,giannakos/old/ver3/airfoil_ls_v2/network_checkpoint_ls_v2/constraints/interior_near_field.vtp,c41bc7a80ba3bb556d6fe5d39744b994c431f55275c0693c7735c23b5a7d9e96
+far,giannakos/old/ver3/airfoil_ls_v2/network_checkpoint_ls_v2/constraints/interior_far_field.vtp,50a1c9481e5eacb425b7ee1df4d81a61ddfbda5f9455b59818c67502cd8ece90

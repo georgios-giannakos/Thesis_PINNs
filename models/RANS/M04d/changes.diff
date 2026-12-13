@@ -1,0 +1,179 @@
+--- M03/airfoil_ke.py
++++ M04d/airfoil_ke.py
+@@ -48,5 +48,5 @@
+     # fmt: off
+     parameterization = Parameterization({
+-        Parameter("alpha"): (0.0, 0.0),     # Angle of attack, in radians
++        Parameter("alpha"): (0.0, 0.17),     # Angle of attack, in radians ####################### stall at 10-12deg = 0.1745-0.2094rad
+         Parameter("camber"): (0.0, 0.0),     # Airfoil camber, as a fraction of chord
+         Parameter("thickness"): (0.12, 0.12),  # Airfoil thickness, as a fraction of chord
+@@ -339,11 +339,25 @@
+     add_inferencer(alpha_inference=0.0, camber_inference=0.0, thickness_inference=0.12)
+ 
+-    # Random inferencers
+-    rng = np.random.default_rng(42)
+-
+-    for i in range(6):
+-        alpha_inference = rng.uniform(0.0, 0.0)
+-        camber_inference = rng.uniform(0.0, 0.0)
+-        thickness_inference = rng.uniform(0.12, 0.12)
++
++#    # Random inferencers
++#    rng = np.random.default_rng(42)
++#
++#    for i in range(6):
++#        alpha_inference = rng.uniform(0.0, 0.17)
++#        camber_inference = rng.uniform(0.0, 0.0)
++#        thickness_inference = rng.uniform(0.12, 0.12)
++#        add_inferencer(
++#            alpha_inference=alpha_inference,
++#            camber_inference=camber_inference,
++#            thickness_inference=thickness_inference,
++#        )
++
++    # Specific AoA inferencers (1°, 2°, 4°, 5°, 6°, 8°)
++    angles_deg = [1, 2, 4, 5, 6, 8]
++    angles_rad = np.radians(angles_deg)
++
++    for alpha_inference in angles_rad:
++        camber_inference = 0.0
++        thickness_inference = 0.12
+         add_inferencer(
+             alpha_inference=alpha_inference,
+@@ -352,4 +366,5 @@
+         )
+ 
++
+     ##############
+     # Solver
+--- M03/custom_airfoil_geometry.py
++++ M04d/custom_airfoil_geometry.py
+@@ -434,5 +434,5 @@
+ def sample_boundary(
+     rand_seed: int,
+-    airfoil_resolution: int,
++    airfoil_resolution: int, # Δεν χρειάζεται πλέον, αλλά το κρατάμε για συμβατότητα με τα inputs
+     camber_min: float,
+     camber_max: float,
+@@ -455,58 +455,7 @@
+     cambers: wp.array(dtype=float),
+ ) -> None:
+-    """
+-    Samples PINN nodes from the boundary of the domain (airfoil).
+-
+-    Note: Also samples from a random point in parameter space (e.g., random camber, thickness, alpha, etc.).
+-
+-    Parameters
+-    ----------
+-    rand_seed: int
+-        Random seed used to initialize Warp's random number generator
+-    airfoil_resolution: int
+-        The resolution of the airfoil, measured as the number of discrete sampling points used to compute the SDF.
+-    camber_min: float
+-        Together with camber_max, defines the range of camber values to sample from
+-    camber_max: float
+-        Together with camber_min, defines the range of camber values to sample from
+-    loc_camber: float
+-        The location of the maximum camber, expressed as a fraction of chord (x/c)
+-    thickness_min: float
+-        Together with thickness_max, defines the range of thickness values to sample from
+-    thickness_max: float
+-        Together with thickness_min, defines the range of thickness values to sample from
+-    chord: float
+-        The chord length of the airfoil
+-    x_min: float
+-        The minimum x-coordinate of the domain
+-    y_min: float
+-        The minimum y-coordinate of the domain
+-    x_max: float
+-        The maximum x-coordinate of the domain
+-    y_max: float
+-        The maximum y-coordinate of the domain
+-    alpha_min: float
+-        Together with alpha_max, defines the range of angles of attack to sample from
+-    alpha_max: float
+-        Together with alpha_min, defines the range of angles of attack to sample from
+-
+-    Returns
+-    -------
+-    None (in-place kernel). Writes per-thread to the following arrays:
+-        - xs: x-coordinates of the sampled points
+-        - ys: y-coordinates of the sampled points
+-        - normals_x: x-components of the normals at the sampled points
+-        - normals_y: y-components of the normals at the sampled points
+-        - alphas: angles of attack of the airfoil at the sampled points
+-        - thicknesses: thicknesses of the airfoil at the sampled points
+-        - cambers: cambers of the airfoil at the sampled points
+-
+-    """
++    
+     tid = wp.tid()
+     rand_state = wp.rand_init(rand_seed, tid)
+-
+-    # Sample a point in the domain (the "query point")
+-    x_query = wp.randf(rand_state, x_min, x_max)
+-    y_query = wp.randf(rand_state, y_min, y_max)
+ 
+     # Sample parameter values
+@@ -515,24 +464,39 @@
+     camber = wp.randf(rand_state, camber_min, camber_max)
+ 
+-    # Precompute some trig values, to reduce duplicate computations
++    # 1. Sample an x-coordinate randomly exactly along the chord
++    x_c = wp.randf(rand_state, 0.0, chord)
++
++    # 2. Randomly pick upper (1) or lower (-1) surface
++    is_upper = wp.randf(rand_state, 0.0, 1.0) > 0.5
++    sign = 1.0
++    if not is_upper:
++        sign = -1.0
++
++    # 3. Get camber and thickness at this x
++    c_y = local_camber(x_c, camber, loc_camber, chord)
++    t_y = local_thickness(x_c, thickness, chord)
++
++    # 4. Approximate the slope of the camber line (theta) via finite differences
++    eps = 1e-4
++    c_plus = local_camber(x_c + eps, camber, loc_camber, chord)
++    c_minus = local_camber(x_c - eps, camber, loc_camber, chord)
++    dy_dx = (c_plus - c_minus) / (2.0 * eps)
++    theta = wp.atan(dy_dx)
++
++    # 5. Calculate exact boundary coordinates (NACA standard projection)
++    x_closest_rotated = x_c - sign * t_y * wp.sin(theta)
++    y_closest_rotated = c_y + sign * t_y * wp.cos(theta)
++
++    # 6. Analytical outward normal vector
++    normal_x_rotated = -sign * wp.sin(theta)
++    normal_y_rotated = sign * wp.cos(theta)
++
++    # Precompute trig values for Angle of Attack rotation
+     sa = wp.sin(alpha)
+     ca = wp.cos(alpha)
+ 
+-    (
+-        x_closest_rotated,
+-        y_closest_rotated,
+-        normal_x_rotated,
+-        normal_y_rotated,
+-    ) = naca_boundary(
+-        airfoil_resolution, camber, loc_camber, thickness, chord, x_query, y_query
+-    )
+-
+-    # Computes the query point, after rotating the airfoil
++    # 7. Apply Angle of Attack rotation to points and normals
+     x_closest = ca * x_closest_rotated - sa * y_closest_rotated
+     y_closest = sa * x_closest_rotated + ca * y_closest_rotated
+-
+-    # rotate the normals as well
+-    xs[tid] = x_closest
+-    ys[tid] = y_closest
+ 
+     normal_x = ca * normal_x_rotated - sa * normal_y_rotated
+@@ -675,5 +639,5 @@
+         normals_x = self.normals_x.numpy()
+         normals_y = self.normals_y.numpy()
+-        mask = (normals_x != 0) & (normals_y != 0)
++        mask = (normals_x != 0) | (normals_y != 0)
+ 
+         alphas = self.alphas.numpy()[mask]

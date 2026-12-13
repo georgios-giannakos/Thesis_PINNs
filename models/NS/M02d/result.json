@@ -1,0 +1,42 @@
+{
+  "key": "M02d",
+  "index": 28,
+  "path": "models/NS/M02d",
+  "source": "giannakos/old/0012_0deg/ns/ree5/naca",
+  "entry": "airfoil.py",
+  "group": "NS",
+  "title": "Reynolds sweep · 100,000",
+  "previous": "models/NS/M02b",
+  "reason": "Reduce molecular diffusion at fixed chord speed. Transition and separation introduce uncertainty in comparisons with numerical polars that impose a different boundary-layer state.",
+  "reynolds": 100000,
+  "force": {
+    "CD_pressure_polygon": 0.005362691833297771,
+    "CL_pressure_polygon": 0.00586232165269468,
+    "speed_rms": 0.001070581958629191,
+    "nonfinite": 0,
+    "step_from_path": null,
+    "p_inf_upstream_mean": null
+  },
+  "history": {
+    "k": "inferencers3/250626_0deg_backup_BONUS/ns/ree5/naca",
+    "step": "200000",
+    "cd": "0.00717292295807072",
+    "cl": "-0.005676145474002431",
+    "cdp": "0.0052465790270867",
+    "cdv": "0.0019263439309840198",
+    "frac": "26.855773333192786",
+    "wf_Cd": "",
+    "wf_Cl": "",
+    "wf_visc_pct": "",
+    "ref": "0.01694",
+    "method": "Yousefi et al., Table 3, numerical"
+  },
+  "source_hashes": {
+    "airfoil.py": "8e7dbcb3b710a560dfa777f4701fad0df60d3010b5023512e77529ce60d3d0c2",
+    "custom_airfoil_geometry.py": "e628e1dd239f74c8db0ddc8a232ca9cde48c27e9ab140daa9ef768f5e0e16f63",
+    "conf/config.yaml": "02d90359a3469acdfdbf2250238cdbbd161bd80f70cdfa88ef1ee8f1ecfe6a3c"
+  },
+  "snapshot": "outputs/airfoil/inferencers/near_field_1.vtp",
+  "loss_rows": 2003,
+  "monitors": 0
+}

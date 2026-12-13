@@ -1,0 +1,42 @@
+{
+  "key": "M01d",
+  "index": 36,
+  "path": "models/NS/M01d",
+  "source": "giannakos/old/rest/airfoil_pinn_3_loss/naca",
+  "entry": "airfoil.py",
+  "group": "NS",
+  "title": "Exponential distance weights",
+  "previous": "models/NS/M01c",
+  "reason": "Concentrate the PDE penalty toward the wall through exp(−10 sdf) and strengthen wall velocity penalties. This changes the spatial objective. A very small integrated load can result from a weak pressure perturbation even when the weighted residual decreases.",
+  "reynolds": 50000,
+  "force": {
+    "CD_pressure_polygon": 0.0003501981112226983,
+    "CL_pressure_polygon": 0.00031975524078711043,
+    "speed_rms": 0.0014976583188399673,
+    "nonfinite": 0,
+    "step_from_path": null,
+    "p_inf_upstream_mean": null
+  },
+  "history": {
+    "k": "Thesis/backup25526/airfoil_pinn_3_loss/naca",
+    "step": "49000",
+    "cd": "0.0003389927127087886",
+    "cl": "-0.00032571844245089955",
+    "cdp": "0.0003446078692484654",
+    "cdv": "-0.000005615156539676792",
+    "frac": "-1.656423966995564",
+    "wf_Cd": "",
+    "wf_Cl": "",
+    "wf_visc_pct": "",
+    "ref": "0.016147902001473077",
+    "method": "Sandia Table 2, log-Re interpolation 40000–80000"
+  },
+  "source_hashes": {
+    "airfoil.py": "d4cc484efc40c7da018a1bf3d5eeb23a2a4cacfe742ebcefdd17f0bfc9f2c004",
+    "custom_airfoil_geometry.py": "5b0cab3b225eb6543413cf42b3d576b62e9bbdc5fc7f3283704fe309ad0c5613",
+    "conf/config.yaml": "e11593ca488bacf99b10801fb42627b8178f919470f722aa576f2f28dbeb4679"
+  },
+  "snapshot": "outputs/airfoil/inferencers/near_field_1.vtp",
+  "loss_rows": 6,
+  "monitors": 0
+}

@@ -1,0 +1,42 @@
+{
+  "key": "M01b",
+  "index": 32,
+  "path": "models/NS/M01b",
+  "source": "giannakos/old/airfoil_pinn/naca",
+  "entry": "airfoil.py",
+  "group": "NS",
+  "title": "Parametric BFGS branch",
+  "previous": "models/NS/M01a",
+  "reason": "Test a quasi-Newton objective after the Adam branch. The current optimizer selection and the step on a copied field can differ. The archive does not isolate a BFGS improvement.",
+  "reynolds": 50000,
+  "force": {
+    "CD_pressure_polygon": 0.020942442876263907,
+    "CL_pressure_polygon": -0.03951849094656876,
+    "speed_rms": 0.00845941063016653,
+    "nonfinite": 0,
+    "step_from_path": null,
+    "p_inf_upstream_mean": null
+  },
+  "history": {
+    "k": "Thesis/backup25526/airfoil_pinn/naca",
+    "step": "0",
+    "cd": "0.02102577913511402",
+    "cl": "0.03968654046861967",
+    "cdp": "0.02094221099087136",
+    "cdv": "0.0000835681442426578",
+    "frac": "0.3974556362722138",
+    "wf_Cd": "",
+    "wf_Cl": "",
+    "wf_visc_pct": "",
+    "ref": "0.016147902001473077",
+    "method": "Sandia Table 2, log-Re interpolation 40000–80000"
+  },
+  "source_hashes": {
+    "airfoil.py": "09bd7463b3ee35d49f566f47cac69c4a78eb3581b8e2f0634387a5e7c1fcea5b",
+    "custom_airfoil_geometry.py": "e628e1dd239f74c8db0ddc8a232ca9cde48c27e9ab140daa9ef768f5e0e16f63",
+    "conf/config.yaml": "99211c792bc95bbd1f5d296bdd49844e155a0440384f7fdb0c26b09e5cec0f15"
+  },
+  "snapshot": "outputs/airfoil/inferencers/near_field_1.vtp",
+  "loss_rows": 1002,
+  "monitors": 0
+}

@@ -1,0 +1,314 @@
+--- M08b/conf/config.yaml
++++ M08c/conf/config.yaml
+@@ -1,5 +1,2 @@
+-# SPDX-FileCopyrightText: Copyright (c) 2023 - 2024 NVIDIA CORPORATION & AFFILIATES.
+-# SPDX-License-Identifier: Apache-2.0
+-
+ defaults:
+   - physicsnemo_default
+@@ -12,18 +9,16 @@
+   - _self_
+ 
++custom:
++  stage: initialize  # initialize -> mixed -> physics (see RUN.md)
+ jit: false
+-
++cuda_graphs: false
+ scheduler:
+   decay_rate: 0.95
+   decay_steps: 8000
+-
+-network_dir: "network_checkpoint"
+-save_filetypes: "vtk,npz,vtp"
+-
+-cuda_graphs: false
+-
+ optimizer:
+   lr: 1.0e-4
+-
++network_dir: network_checkpoint_ls
++initialization_network_dir: ''
++save_filetypes: "vtk,npz,vtp"
+ training:
+   rec_validation_freq: 1000
+@@ -31,6 +26,5 @@
+   rec_monitor_freq: 1000
+   rec_constraint_freq: 1000
+-  max_steps: 400000
+-
++  max_steps: 3000
+ batch_size:
+   inlet: 640
+@@ -40,2 +34,6 @@
+   interior_far_field: 7000
+   interior_near_field: 7000
++
++hydra:
++  job:
++    chdir: false
+--- M08b/custom_k_ep_ls.py
++++ M08c/custom_k_ep_ls.py
+@@ -1,180 +1,101 @@
+-# SPDX-FileCopyrightText: Copyright (c) 2023 - 2024 NVIDIA CORPORATION & AFFILIATES.
+ # SPDX-License-Identifier: Apache-2.0
++"""Steady incompressible high-Re standard k-epsilon + equilibrium L-S wall functions.
+ 
+-"""Steady incompressible Navier-Stokes and standard k-epsilon equations.
++Launder-Spalding formulas adapted from NVIDIA PhysicsNeMo turbulent-channel
++example, examples/turbulent_channel/2d/custom_k_ep_ls.py.
++This airfoil adaptation uses the local tangent, complete RANS stress tensor,
++and explicitly documented residual reference scales. All lambda weights = 1.
++"""
++from sympy import Function, Symbol, log, exp
++from physicsnemo.sym.eq.pde import PDE
+ 
+-The pressure variable is dimensional pressure. The momentum equations therefore
+-use grad(p) / rho. The turbulence variables k and ep are specific turbulence
+-kinetic energy and its dissipation rate, respectively.
+-"""
+-
+-from sympy import Abs, Function, Symbol, log, sqrt
+-
+-from physicsnemo.sym.eq.pde import PDE
++CMU = 0.09
++KAPPA = 0.4187
++E = 9.793
+ 
+ 
+ class kEpsilon(PDE):
+-    """High-Reynolds-number standard k-epsilon model in 2D steady form."""
++    name = 'kEpsilon'
+ 
+-    name = "kEpsilon"
+-
+-    def __init__(
+-        self,
+-        nu=1.0e-6,
+-        rho=1.0,
+-        C_mu=0.09,
+-        sigma_k=1.0,
+-        sigma_ep=1.3,
+-        C_ep1=1.44,
+-        C_ep2=1.92,
+-        eps_regularization=1.0e-10,
+-    ):
+-        if nu <= 0.0:
+-            raise ValueError("nu must be positive")
+-        if rho <= 0.0:
+-            raise ValueError("rho must be positive")
+-
+-        x, y = Symbol("x"), Symbol("y")
+-        u = Function("u")(x, y)
+-        v = Function("v")(x, y)
+-        p = Function("p")(x, y)
+-        k = Function("k")(x, y)
+-        ep = Function("ep")(x, y)
+-
+-        ux, uy = u.diff(x), u.diff(y)
+-        vx, vy = v.diff(x), v.diff(y)
+-        px, py = p.diff(x), p.diff(y)
+-        kx, ky = k.diff(x), k.diff(y)
+-        epx, epy = ep.diff(x), ep.diff(y)
+-
+-        nu_t = C_mu * k**2 / (ep + eps_regularization)
+-        nu_t_x = nu_t.diff(x)
+-        nu_t_y = nu_t.diff(y)
+-
+-        # This is 2 * nu_t * S_ij * S_ij for an incompressible 2D velocity field.
+-        production_k = nu_t * (2.0 * ux**2 + 2.0 * vy**2 + (uy + vx) ** 2)
+-
+-        nu_eff_k = nu + nu_t / sigma_k
+-        nu_eff_ep = nu + nu_t / sigma_ep
+-
++    def __init__(self, nu=1e-6, rho=1.0, k_ref=1e-3, ep_ref=1e-2,
++                 c=1.0, u_ref=1.0, sigma_k=1.0, sigma_ep=1.3,
++                 C_ep1=1.44, C_ep2=1.92):
++        x, y = Symbol('x'), Symbol('y')
++        u, v = Function('u')(x, y), Function('v')(x, y)
++        p = Function('p')(x, y)
++        k, ep = Function('k')(x, y), Function('ep')(x, y)
++        ux, uy, vx, vy = u.diff(x), u.diff(y), v.diff(x), v.diff(y)
++        nu_t = CMU * k**2 / (ep + 1e-20)
++        prod = nu_t * (2 * ux**2 + 2 * vy**2 + (uy + vx)**2)
++        mu_eff = nu + nu_t
++        # Mean static pressure p (NOT modified pressure): include 2/3 grad(k).
++        residual_x = (u*ux + v*uy + p.diff(x)/rho + 2*k.diff(x)/3
++                      - (2*mu_eff*ux).diff(x) - (mu_eff*(uy + vx)).diff(y))
++        residual_y = (u*vx + v*vy + p.diff(y)/rho + 2*k.diff(y)/3
++                      - (mu_eff*(uy + vx)).diff(x) - (2*mu_eff*vy).diff(y))
++        rk = (u*k.diff(x) + v*k.diff(y)
++              - ((nu + nu_t/sigma_k)*k.diff(x)).diff(x)
++              - ((nu + nu_t/sigma_k)*k.diff(y)).diff(y) - prod + ep)
++        re = (u*ep.diff(x) + v*ep.diff(y)
++              - ((nu + nu_t/sigma_ep)*ep.diff(x)).diff(x)
++              - ((nu + nu_t/sigma_ep)*ep.diff(y)).diff(y)
++              - (C_ep1*prod - C_ep2*ep)*ep/(k + 1e-20))
+         self.equations = {
+-            "continuity": ux + vy,
+-            "momentum_x": (
+-                u * ux
+-                + v * uy
+-                + px / rho
+-                - (nu + nu_t) * (u.diff(x, 2) + u.diff(y, 2))
+-                - nu_t_x * ux
+-                - nu_t_y * uy
+-            ),
+-            "momentum_y": (
+-                u * vx
+-                + v * vy
+-                + py / rho
+-                - (nu + nu_t) * (v.diff(x, 2) + v.diff(y, 2))
+-                - nu_t_x * vx
+-                - nu_t_y * vy
+-            ),
+-            "k_equation": (
+-                u * kx
+-                + v * ky
+-                - nu_eff_k * (k.diff(x, 2) + k.diff(y, 2))
+-                - (nu_t_x / sigma_k) * kx
+-                - (nu_t_y / sigma_k) * ky
+-                - production_k
+-                + ep
+-            ),
+-            "ep_equation": (
+-                u * epx
+-                + v * epy
+-                - nu_eff_ep * (ep.diff(x, 2) + ep.diff(y, 2))
+-                - (nu_t_x / sigma_ep) * epx
+-                - (nu_t_y / sigma_ep) * epy
+-                - (C_ep1 * production_k - C_ep2 * ep)
+-                * ep
+-                / (k + eps_regularization)
+-            ),
++            'continuity': (ux + vy) / (u_ref/c),
++            'momentum_x': residual_x / (u_ref*u_ref/c),
++            'momentum_y': residual_y / (u_ref*u_ref/c),
++            'k_equation': rk / (k_ref*u_ref/c),
++            'ep_equation': re / (ep_ref*u_ref/c),
+         }
+ 
+ 
+ class kEpsilonLSWF(PDE):
+-    """Launder-Spalding wall-function residuals evaluated off the wall.
++    name = 'kEpsilonLSWF'
+ 
+-    The supplied normal_x/normal_y values are expected to be the geometry's
+-    inward-pointing normals (as returned by the user's AirfoilInChannel class).
+-    They are flipped here to point from the solid wall into the fluid.
+-    """
++    def __init__(self, nu=1e-6, rho=1.0, u_ref=1.0, ep_ref=1e-2,
++                 shear_ref=1e-3, k_ref=1e-3):
++        x, y = Symbol('x'), Symbol('y')
++        u, v = Function('u')(x, y), Function('v')(x, y)
++        k, ep = Function('k')(x, y), Function('ep')(x, y)
++        # Geometry uses normal pointing from fluid toward the solid; flip it.
++        nx, ny = -Symbol('normal_x'), -Symbol('normal_y')
++        tx, ty = Symbol('tangent_x'), Symbol('tangent_y')
++        d = Symbol('normal_distance')
++        utau = CMU**0.25 * k_ref**0.5 * exp(Symbol('k_star')/2)
++        yp = utau*d/nu
++        loglaw = log(E*yp)
++        un = u*nx + v*ny
++        ut = u*tx + v*ty
++        nu_t = CMU*k**2/ep
++        ux, uy, vx, vy = u.diff(x), u.diff(y), v.diff(x), v.diff(y)
++        # Tangential traction per unit density: t · [2(nu+nu_t)S] · n
++        shear_t = (nu + nu_t) * (
++            tx * (2*ux*nx + (uy + vx)*ny)
++            + ty * ((uy + vx)*nx + 2*vy*ny)
++        )
++        tau_target = utau * ut * KAPPA / loglaw
++        ep_target = CMU**0.75 * k_ref**1.5 * exp(1.5*Symbol('k_star'))/(KAPPA*d)
++        self.equations = {
++            'velocity_wall_normal_wf': un/u_ref,
++            'velocity_wall_parallel_wf': (ut - utau*loglaw/KAPPA)/u_ref,
++            'ep_wf': (ep - ep_target)/ep_ref,
++            'wall_shear_stress_wf': (shear_t - tau_target)/shear_ref,
++            # No independent k_wf residual; utau is *derived* from k.
++        }
+ 
+-    name = "kEpsilonLSWF"
+ 
+-    def __init__(
+-        self,
+-        nu=1.0e-6,
+-        rho=1.0,
+-        C_mu=0.09,
+-        kappa=0.4187,
+-        E=9.793,
+-        eps_regularization=1.0e-10,
+-        log_regularization=1.0e-12,
+-    ):
+-        if nu <= 0.0:
+-            raise ValueError("nu must be positive")
+-        if rho <= 0.0:
+-            raise ValueError("rho must be positive")
++class InitialProfiles(PDE):
++    name = 'InitialProfiles'
+ 
+-        x, y = Symbol("x"), Symbol("y")
+-        u = Function("u")(x, y)
+-        v = Function("v")(x, y)
+-        k = Function("k")(x, y)
+-        ep = Function("ep")(x, y)
+-        u_tau = Function("u_tau")(x, y)
+-        normal_distance = Function("normal_distance")(x, y)
+-
+-        # AirfoilInChannel returns the negative of the outward wall normal.
+-        normal_x = -Symbol("normal_x")
+-        normal_y = -Symbol("normal_y")
+-
+-        nu_t = C_mu * k**2 / (ep + eps_regularization)
+-        y_plus = u_tau * normal_distance / nu
+-        log_law = log(Abs(E * y_plus) + log_regularization)
+-
+-        u_tau_from_k = C_mu**0.25 * sqrt(k)
+-        ep_from_wall_function = C_mu**0.75 * k**1.5 / (kappa * normal_distance)
+-
+-        # Decompose velocity into wall-normal and wall-parallel components.
+-        u_normal = u * normal_x + v * normal_y
+-        u_parallel_x = u - u_normal * normal_x
+-        u_parallel_y = v - u_normal * normal_y
+-        u_parallel_magnitude = sqrt(u_parallel_x**2 + u_parallel_y**2 + 1.0e-24)
+-        u_parallel_target = (u_tau / kappa) * log_law
+-
+-        # The tangent-projected velocity gradient in the wall-normal direction.
+-        ux, uy = u.diff(x), u.diff(y)
+-        vx, vy = v.diff(x), v.diff(y)
+-        du_parallel_x_dx = ux - (ux * normal_x + vx * normal_y) * normal_x
+-        du_parallel_y_dx = vx - (ux * normal_x + vx * normal_y) * normal_y
+-        du_parallel_x_dy = uy - (uy * normal_x + vy * normal_y) * normal_x
+-        du_parallel_y_dy = vy - (uy * normal_x + vy * normal_y) * normal_y
+-        du_dsdf_x = du_parallel_x_dx * normal_x + du_parallel_x_dy * normal_y
+-        du_dsdf_y = du_parallel_y_dx * normal_x + du_parallel_y_dy * normal_y
+-
+-        # Physical shear stresses. The same rho factor appears on both sides.
+-        shear_x = rho * (nu + nu_t) * du_dsdf_x
+-        shear_y = rho * (nu + nu_t) * du_dsdf_y
+-        shear_x_target = rho * u_tau * u_parallel_x * kappa / log_law
+-        shear_y_target = rho * u_tau * u_parallel_y * kappa / log_law
+-
+-        # Included for compatibility/diagnostics. With u_tau=C_mu**(1/4)*sqrt(k),
+-        # k_wf is an algebraic identity, not an independent physical boundary condition.
+-        k_from_u_tau = u_tau**2 / sqrt(C_mu)
+-
++    def __init__(self, u_inf=1.0, rho=1.0, k_in=1.5e-6, ep_in=2.025e-8):
++        x, y = Symbol('x'), Symbol('y')
++        u, v, p = Function('u')(x,y), Function('v')(x,y), Function('p')(x,y)
++        # Log-space initialization: q=log(variable/reference). Gradients
++        # remain well-conditioned at the very small free-stream k and epsilon.
+         self.equations = {
+-            "velocity_wall_normal_wf": u_normal,
+-            "velocity_wall_parallel_wf": u_parallel_magnitude - u_parallel_target,
+-            "k_wf": k - k_from_u_tau,
+-            "ep_wf": ep - ep_from_wall_function,
+-            "wall_shear_stress_x_wf": shear_x - shear_x_target,
+-            "wall_shear_stress_y_wf": shear_y - shear_y_target,
+-            # Exporting u_tau_from_k is useful for inspection; it is not a loss residual.
+-            "u_tau_from_k_check": u_tau - u_tau_from_k,
++            'u_init': (u - u_inf)/u_inf,
++            'v_init': v/u_inf,
++            'p_init': p/(rho*u_inf*u_inf),
++            'k_init': Symbol('k_star') - Symbol('k_seed_log'),
++            'ep_init': Symbol('ep_star') - Symbol('ep_seed_log'),
+         }

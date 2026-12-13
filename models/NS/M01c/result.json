@@ -1,0 +1,42 @@
+{
+  "key": "M01c",
+  "index": 35,
+  "path": "models/NS/M01c",
+  "source": "giannakos/old/rest/airfoil_pinn_2/naca",
+  "entry": "airfoil.py",
+  "group": "NS",
+  "title": "Second baseline",
+  "previous": "models/NS/M01a",
+  "reason": "Check the baseline under a different training schedule. The solver body matches the earlier Adam implementation after comments and whitespace are removed. A second execution provides a useful check on sensitivity to training history.",
+  "reynolds": 50000,
+  "force": {
+    "CD_pressure_polygon": 0.024179919814450695,
+    "CL_pressure_polygon": -0.0023549113934629128,
+    "speed_rms": 0.007224315777420998,
+    "nonfinite": 0,
+    "step_from_path": null,
+    "p_inf_upstream_mean": null
+  },
+  "history": {
+    "k": "Thesis/backup25526/airfoil_pinn_2/naca",
+    "step": "9000",
+    "cd": "0.024229160172605093",
+    "cl": "0.002505136461030174",
+    "cdp": "0.024240391994592755",
+    "cdv": "-0.000011231821987662091",
+    "frac": "-0.046356629398824345",
+    "wf_Cd": "",
+    "wf_Cl": "",
+    "wf_visc_pct": "",
+    "ref": "0.016147902001473077",
+    "method": "Sandia Table 2, log-Re interpolation 40000–80000"
+  },
+  "source_hashes": {
+    "airfoil.py": "0747e3effbe576237443a7b1fbc835a9e93d0126db41f0f5288bed5d6258ae33",
+    "custom_airfoil_geometry.py": "5b0cab3b225eb6543413cf42b3d576b62e9bbdc5fc7f3283704fe309ad0c5613",
+    "conf/config.yaml": "b53bb902e13a27e67b57130e4225f4a81113a2009184de2176da41054d886545"
+  },
+  "snapshot": "outputs/airfoil/inferencers/near_field_1.vtp",
+  "loss_rows": 10,
+  "monitors": 0
+}

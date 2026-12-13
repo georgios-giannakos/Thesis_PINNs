@@ -1,0 +1,18 @@
+--- M02e/airfoil.py
++++ M02h/airfoil.py
+@@ -49,5 +49,5 @@
+     parameterization = Parameterization({
+         Parameter("alpha"): (0.0, 0.0),  # Angle of attack, in radians
+-        Parameter("camber"): (0.0, 0.0),  # Airfoil camber, as a fraction of chord
++        Parameter("camber"): (0.0, 0.06),  # Airfoil camber, as a fraction of chord
+         Parameter("thickness"): (0.12, 0.12),  # Airfoil thickness, as a fraction of chord
+     })
+--- M02e/conf/config.yaml
++++ M02h/conf/config.yaml
+@@ -45,5 +45,5 @@
+   rec_results_freq : 1000
+   rec_constraint_freq: 10000
+-  max_steps : 200000
++  max_steps : 400000
+ 
+ batch_size:

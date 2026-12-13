@@ -1,0 +1,42 @@
+{
+  "key": "M01f",
+  "index": 39,
+  "path": "models/NS/M01f",
+  "source": "giannakos/old/rest/airfoil_pinn_c/naca_c_step_100000_adam/naca",
+  "entry": "airfoil.py",
+  "group": "NS",
+  "title": "Continuity and momentum rebalancing",
+  "previous": "models/NS/M01a",
+  "reason": "Increase the coefficients on continuity and streamwise momentum to 4 and 8 times the positive distance respectively. This tests how strongly the near-wall solution depends on the balance of residuals.",
+  "reynolds": 50000,
+  "force": {
+    "CD_pressure_polygon": 0.012452523939305753,
+    "CL_pressure_polygon": -0.023009022980658447,
+    "speed_rms": 0.006054471712559462,
+    "nonfinite": 0,
+    "step_from_path": 100000,
+    "p_inf_upstream_mean": null
+  },
+  "history": {
+    "k": "Thesis/backup25526/airfoil_pinn_c/naca_c_step_100000_adam/naca",
+    "step": "100000",
+    "cd": "0.012432446014765544",
+    "cl": "0.023103600359870913",
+    "cdp": "0.012456167142090756",
+    "cdv": "-0.000023721127325212025",
+    "frac": "-0.19080016351600756",
+    "wf_Cd": "",
+    "wf_Cl": "",
+    "wf_visc_pct": "",
+    "ref": "0.016147902001473077",
+    "method": "Sandia Table 2, log-Re interpolation 40000–80000"
+  },
+  "source_hashes": {
+    "airfoil.py": "285563ad8d55bc9c6bf501477053410bc2d8d15df343984e2122f7687a540ee5",
+    "custom_airfoil_geometry.py": "e628e1dd239f74c8db0ddc8a232ca9cde48c27e9ab140daa9ef768f5e0e16f63",
+    "conf/config.yaml": "f1042b6844dc8b811304d6f813c4d0111f2b346f58152a2478e817dc85558dfd"
+  },
+  "snapshot": "outputs/airfoil/inferencers/near_field_1.vtp",
+  "loss_rows": 1001,
+  "monitors": 0
+}

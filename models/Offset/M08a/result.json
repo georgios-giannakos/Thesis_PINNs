@@ -1,0 +1,23 @@
+{
+  "key": "M08a",
+  "index": 41,
+  "path": "models/Offset/M08a",
+  "source": "giannakos/old/ver2/A",
+  "entry": "airfoil_ke_wf.py",
+  "group": "Offset",
+  "title": "Ver2 A · displaced wall",
+  "previous": "models/Wall/M06b",
+  "reason": "Move the evaluation point off the wall using the fluid-normal convention. This addresses the distance-only implementation. Separate far-region constraint samples reveal the actual spatial coverage.",
+  "reynolds": 1000000,
+  "force": {},
+  "history": null,
+  "source_hashes": {
+    "airfoil_ke_wf.py": "b03734b5348b314b2400cfcfd2175b3b9ea48a65f8246ccb41e572b1d38bf479",
+    "custom_airfoil_geometry.py": "3325fea4e79346c09103c9120068ee07244965d7592c111d532940ec47e181bd",
+    "custom_k_ep_ls.py": "c1a41eee4cbb388324bbae58ee128faeb65a6818e9bc882ccb1711268ed957a8",
+    "conf/config.yaml": "618c9b4d0f58ae7cda190b64c918213b6ca4b7dcb925cf9b098a6ff4b9d49482"
+  },
+  "snapshot": "outputs/airfoil_ke_wf/network_checkpoint/inferencers/AirfoilNearFieldInference.vtp",
+  "loss_rows": 4009,
+  "monitors": 0
+}

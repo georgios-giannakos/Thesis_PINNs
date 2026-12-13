@@ -1,0 +1,274 @@
+--- M08c/airfoil_ke_wf.py
++++ M09u/airfoil_ke_wf.py
+@@ -4,7 +4,8 @@
+ Keep original six constraint names and 28 inferencers. No internal arbitrary
+ loss weights: every lambda_weighting is 1 and the sum aggregator is used.
+-See SOURCES_AND_METHOD.md for limitations and source correspondence.
++See RUN_NOTES.md for limitations, usage, and source correspondence.
+ """
+ import numpy as np
++import torch
+ from omegaconf import OmegaConf
+ from sympy import Eq, Function, Or, Symbol, exp
+@@ -16,4 +17,5 @@
+ )
+ from physicsnemo.sym.domain.inferencer import PointwiseInferencer
++from physicsnemo.sym.domain.monitor import PointwiseMonitor
+ from physicsnemo.sym.geometry import Parameter, Parameterization
+ from physicsnemo.sym.geometry.primitives_2d import Channel2D, Line
+@@ -32,5 +34,5 @@
+ WALL_RESIDUALS = (
+     'velocity_wall_normal_wf', 'velocity_wall_parallel_wf',
+-    'ep_wf', 'wall_shear_stress_wf',
++    'ep_wf', 'wall_shear_stress_wf', 'y_plus_low_wf', 'y_plus_high_wf',
+ )
+ 
+@@ -65,4 +67,8 @@
+     if stage not in ('initialize', 'mixed', 'physics'):
+         raise ValueError('stage must be initialize, mixed or physics')
++    yplus_min = float(OmegaConf.select(cfg, 'custom.yplus_min', default=30.0))
++    yplus_max = float(OmegaConf.select(cfg, 'custom.yplus_max', default=300.0))
++    if not (0.0 < yplus_min < yplus_max):
++        raise ValueError('Require 0 < custom.yplus_min < custom.yplus_max')
+ 
+     u_inf, chord, rho, Re = 1.0, 1.0, 1.0, 1e6
+@@ -116,11 +122,12 @@
+                   c=chord, u_ref=u_inf)
+     wf = kEpsilonLSWF(nu=nu, rho=rho, u_ref=u_inf,
+-                      ep_ref=ep_ref, shear_ref=shear_ref, k_ref=k_ref)
++                      ep_ref=ep_ref, shear_ref=shear_ref, k_ref=k_ref,
++                      yplus_min=yplus_min, yplus_max=yplus_max)
+     init = InitialProfiles(u_inf=u_inf, rho=rho, k_in=k_in, ep_in=ep_in)
+     input_keys = [Key('x'), Key('y'), Key('alpha'), Key('camber'), Key('thickness')]
+     flow_net = instantiate_arch(
+-        input_keys=input_keys, output_keys=[Key('u'), Key('v')],
+-        frequencies=('axis', [i/2.0 for i in range(8)]),
+-        frequencies_params=('axis', [i/2.0 for i in range(8)]), cfg=cfg.arch.fourier,
++        input_keys=input_keys,
++        output_keys=[Key("u"), Key("v")],
++        cfg=cfg.arch.fourier,
+     )
+     pressure_net = instantiate_arch(input_keys=input_keys, output_keys=[Key('p')],
+@@ -128,11 +135,9 @@
+     k_net = instantiate_arch(
+         input_keys=input_keys, output_keys=[Key('k_star')],
+-        frequencies=('axis', [i/2.0 for i in range(8)]),
+-        frequencies_params=('axis', [i/2.0 for i in range(8)]), cfg=cfg.arch.fourier,
++        cfg=cfg.arch.fourier,
+     )
+     ep_net = instantiate_arch(
+         input_keys=input_keys, output_keys=[Key('ep_star')],
+-        frequencies=('axis', [i/2.0 for i in range(8)]),
+-        frequencies_params=('axis', [i/2.0 for i in range(8)]), cfg=cfg.arch.fourier,
++        cfg=cfg.arch.fourier,
+     )
+ 
+@@ -218,12 +223,78 @@
+     near_N = len(near_input['x'])
+ 
++    # Sample far-field points outside the near-field box.
++    far_raw = channel.sample_interior(
++        max(cfg.batch_size.interior_far_field, 10000),
++        criteria=Or(
++            x <= near_xmin,
++            x >= near_xmax,
++            y <= near_ymin,
++            y >= near_ymax,
++        ),
++        quasirandom=True,
++        parameterization=parameterization,
++    )
++
++    far_input = {
++        key: np.asarray(far_raw[key], dtype=np.float32)
++        for key in ('x', 'y', 'alpha', 'camber', 'thickness')
++    }
++
++    # Initialize the far-field turbulence to free-stream values.
++    far_N = len(far_input['x'])
++
++    far_input['k_seed_log'] = np.full(
++        (far_N, 1),
++        np.log(k_in / k_ref),
++        dtype=np.float32,
++    )
++
++    far_input['ep_seed_log'] = np.full(
++        (far_N, 1),
++        np.log(ep_in / ep_ref),
++        dtype=np.float32,
++    )
++
+     if stage in ('initialize', 'mixed'):
+-        # Warm-start; initial profile losses are REMOVED in physics stage.
+-        iv = zero_outvar(('u_init','v_init','p_init','k_init','ep_init'), near_N)
+-        domain.add_constraint(PointwiseConstraint.from_numpy(
+-            nodes=nodes, invar=near_input, outvar=iv,
+-            lambda_weighting=unity_weights(iv, near_N),
+-            batch_size=cfg.batch_size.interior_near_field,
+-        ), 'interior_init')
++
++        # Near-field initialization.
++        near_init_names = (
++            ('u_init', 'v_init', 'p_init', 'k_init', 'ep_init')
++            if stage == 'initialize'
++            else ('k_init', 'ep_init')
++        )
++
++        near_targets = zero_outvar(near_init_names, near_N)
++
++        domain.add_constraint(
++            PointwiseConstraint.from_numpy(
++                nodes=nodes,
++                invar=near_input,
++                outvar=near_targets,
++                lambda_weighting=unity_weights(near_targets, near_N),
++                batch_size=cfg.batch_size.interior_near_field,
++            ),
++            'interior_near_init',
++        )
++
++        # Far-field initialization.
++        far_init_names = (
++            ('u_init', 'v_init', 'p_init', 'k_init', 'ep_init')
++            if stage == 'initialize'
++            else ('u_init', 'v_init', 'k_init', 'ep_init')
++        )
++
++        far_targets = zero_outvar(far_init_names, far_N)
++
++        domain.add_constraint(
++            PointwiseConstraint.from_numpy(
++                nodes=nodes,
++                invar=far_input,
++                outvar=far_targets,
++                lambda_weighting=unity_weights(far_targets, far_N),
++                batch_size=cfg.batch_size.interior_far_field,
++            ),
++            'interior_far_init',
++        )
+         # Extra initialization-only samples at P prevent the wall-layer seed
+         # from being underrepresented in uniform volume collocation.
+@@ -304,11 +375,11 @@
+ 
+     add_inferencer()
+-    rng = np.random.default_rng(42)
+-    for _ in range(6):
+-        add_inferencer(
+-            alpha_inference=rng.uniform(0.0,0.0),
+-            camber_inference=rng.uniform(0.0,0.0),
+-            thickness_inference=rng.uniform(0.12,0.12),
+-        )
++#    rng = np.random.default_rng(42)
++#    for _ in range(6):
++#        add_inferencer(
++#            alpha_inference=rng.uniform(0.0,0.0),
++#            camber_inference=rng.uniform(0.0,0.0),
++#            thickness_inference=rng.uniform(0.12,0.12),
++#        )
+ 
+     # Dedicated P-point diagnostics. PointwiseInferencer evaluates under
+@@ -324,6 +395,27 @@
+     ), 'AirfoilWallAtP')
+ 
++    # Log actual physical values rather than judging the wall state only from
++    # aggregate losses. No spatial derivatives are required by this monitor.
++    domain.add_monitor(PointwiseMonitor(
++        invar=wall_invar,
++        output_names=['k','ep','u_tau','y_plus_wall'],
++        metrics={
++            'wall_k_mean': lambda var: torch.mean(var['k']),
++            'wall_ep_mean': lambda var: torch.mean(var['ep']),
++            'wall_u_tau_mean': lambda var: torch.mean(var['u_tau']),
++            'wall_y_plus_min': lambda var: torch.min(var['y_plus_wall']),
++            'wall_y_plus_mean': lambda var: torch.mean(var['y_plus_wall']),
++            'wall_y_plus_max': lambda var: torch.max(var['y_plus_wall']),
++            'wall_y_plus_below_log_layer_fraction': lambda var:
++                torch.mean((var['y_plus_wall'] < yplus_min).float()),
++            'wall_y_plus_above_log_layer_fraction': lambda var:
++                torch.mean((var['y_plus_wall'] > yplus_max).float()),
++        },
++        nodes=nodes,
++    ))
++
+     print(f'All lambda weights exactly 1; phase={stage}; '
+           f'k_in={k_in:.5e}; ep_in={ep_in:.5e}')
++    print(f'Log-layer validity guard (soft): {yplus_min:g} <= y+ <= {yplus_max:g}')
+     Solver(cfg, domain).solve()
+ 
+@@ -331,3 +423,2 @@
+ if __name__ == '__main__':
+     run()
+-
+--- M08c/conf/config.yaml
++++ M09u/conf/config.yaml
+@@ -20,5 +20,5 @@
+ network_dir: network_checkpoint_ls
+ initialization_network_dir: ''
+-save_filetypes: "vtk,npz,vtp"
++save_filetypes: "vtp"
+ training:
+   rec_validation_freq: 1000
+@@ -38,2 +38,13 @@
+   job:
+     chdir: false
++
++arch:
++  fully_connected:
++    layer_size: 512
++    nr_layers: 6
++
++  fourier:
++    layer_size: 512
++    nr_layers: 6
++    frequencies: ["axis", [0.0, 0.25, 0.5, 1.0, 2.0]]
++    frequencies_params: ["axis", [0.0, 0.25, 0.5, 1.0, 2.0]]
+--- M08c/custom_k_ep_ls.py
++++ M09u/custom_k_ep_ls.py
+@@ -7,5 +7,5 @@
+ and explicitly documented residual reference scales. All lambda weights = 1.
+ """
+-from sympy import Function, Symbol, log, exp
++from sympy import Function, Symbol, Max, log, exp
+ from physicsnemo.sym.eq.pde import PDE
+ 
+@@ -54,5 +54,8 @@
+ 
+     def __init__(self, nu=1e-6, rho=1.0, u_ref=1.0, ep_ref=1e-2,
+-                 shear_ref=1e-3, k_ref=1e-3):
++                 shear_ref=1e-3, k_ref=1e-3,
++                 yplus_min=30.0, yplus_max=300.0):
++        if not (0.0 < yplus_min < yplus_max):
++            raise ValueError('Require 0 < yplus_min < yplus_max')
+         x, y = Symbol('x'), Symbol('y')
+         u, v = Function('u')(x, y), Function('v')(x, y)
+@@ -65,4 +68,10 @@
+         yp = utau*d/nu
+         loglaw = log(E*yp)
++        # Work directly in log(y+) so the validity penalty retains a finite
++        # derivative with respect to k_star even when k is extremely small.
++        # This is a soft inequality, not a clipped y+ in the wall law.
++        log_yp = log(CMU**0.25 * k_ref**0.5 * d / nu) + Symbol('k_star')/2
++        yplus_low = Max(log(yplus_min) - log_yp, 0)
++        yplus_high = Max(log_yp - log(yplus_max), 0)
+         un = u*nx + v*ny
+         ut = u*tx + v*ty
+@@ -74,5 +83,8 @@
+             + ty * ((uy + vx)*nx + 2*vy*ny)
+         )
+-        tau_target = utau * ut * KAPPA / loglaw
++        # In equilibrium, U_t = u_tau*loglaw/KAPPA makes the original
++        # Launder-Spalding shear target exactly u_tau**2. Using that identity
++        # avoids division by loglaw near E*y+ = 1 during optimization.
++        tau_target = utau**2
+         ep_target = CMU**0.75 * k_ref**1.5 * exp(1.5*Symbol('k_star'))/(KAPPA*d)
+         self.equations = {
+@@ -81,4 +93,8 @@
+             'ep_wf': (ep - ep_target)/ep_ref,
+             'wall_shear_stress_wf': (shear_t - tau_target)/shear_ref,
++            # Enforce the modeled log-layer's admissible y+ interval without
++            # replacing the actual y+ by an artificial clipped value.
++            'y_plus_low_wf': yplus_low,
++            'y_plus_high_wf': yplus_high,
+             # No independent k_wf residual; utau is *derived* from k.
+         }

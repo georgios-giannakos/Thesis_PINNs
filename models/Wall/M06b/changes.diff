@@ -1,0 +1,142 @@
+--- M06a/airfoil_ke_wf.py
++++ M06b/airfoil_ke_wf.py
+@@ -37,8 +37,6 @@
+ 
+ # Importing the Standard Wall Function class alongside the initialization and base k-epsilon PDEs
+-from custom_k_ep import kEpsilonInit, kEpsilon, kEpsilonStdWF
+-
+-
+-# Bypass SymPy to safely broadcast the constant physical distance
++from custom_k_ep_ls import kEpsilonInit, kEpsilon, kEpsilonLSWF
++
+ class NormalDistanceEvaluator(torch.nn.Module):
+     def __init__(self, dy):
+@@ -48,7 +46,4 @@
+     def forward(self, invar):
+         return {"normal_distance": torch.full_like(invar["x"], self.dy)}
+-
+-
+-
+ 
+ 
+@@ -157,5 +152,5 @@
+     k_ep_init = kEpsilonInit(nu=nu, rho=1.0)
+     k_ep_model = kEpsilon(nu=nu, rho=1.0)
+-    k_ep_wf = kEpsilonStdWF(nu=nu, rho=1.0)
++    k_ep_wf = kEpsilonLSWF(nu=nu, rho=1.0)
+ 
+ 
+@@ -173,5 +168,5 @@
+         input_keys=input_keys_list,
+         output_keys=[Key("u"), Key("v")],
+-        cfg=cfg.arch.fully_connected,
++        cfg=cfg.arch.fourier,
+     )
+     p_net = instantiate_arch(
+@@ -183,18 +178,10 @@
+         input_keys=input_keys_list,
+         output_keys=[Key("k_star")],
+-        cfg=cfg.arch.fully_connected,
++        cfg=cfg.arch.fourier,
+     )
+     ep_net = instantiate_arch(
+         input_keys=input_keys_list,
+         output_keys=[Key("ep_star")],
+-        cfg=cfg.arch.fully_connected,
+-    )
+-    
+-    # CRITICAL: Wall Functions require the Friction Velocity (u_tau) as an output.
+-    # Therefore, a dedicated network must predict u_tau across the surface.
+-    u_tau_net = instantiate_arch(
+-        input_keys=[Key("u_in"), Key("y_in")],
+-        output_keys=[Key("u_tau_out")],
+-        cfg=cfg.arch.fully_connected,
++        cfg=cfg.arch.fourier,
+     )
+ 
+@@ -206,5 +193,5 @@
+         name="normal_distance_node"
+     )
+-
++    
+ 
+     #############
+@@ -222,16 +209,7 @@
+         + [k_net.make_node(name="k_network")]
+         + [ep_net.make_node(name="ep_network")]
+-        # --- U_TAU LOOKUP BRIDGE NODES ---
+-        # 1. Map u and v to u_in (velocity magnitude). 1e-8 prevents infinite gradients at stagnation points.
+-        + [Node.from_sympy(sqrt(Symbol("u")**2 + Symbol("v")**2 + 1e-8), "u_in")]
+-        # 2. Map normal_distance to y_in
+-        + [Node.from_sympy(Symbol("normal_distance"), "y_in")]
+-        # 3. Insert the network and freeze its weights (optimize=False)
+-        + [u_tau_net.make_node(name="u_tau_network", optimize=False)]
+-        # 4. Map the abstract network output to the physical u_tau variable expected by wall functions
+-        + [Node.from_sympy(Symbol("u_tau_out"), "u_tau")]
+-        # ---------------------------------
++        + [Node.from_sympy((0.09**0.25) * sqrt(Max(Symbol("k"), 0.0)), "u_tau")]
+         + [normal_dist_node]
+-    )
++        )
+ 
+     #############
+@@ -260,4 +238,5 @@
+         geometry=inlet_geom,
+         outvar={"u": u_inlet, "v": 0, "k": k_inlet_val, "ep": ep_inlet_val},
++        lambda_weighting={"u": 10, "v": 10, "k": 1, "ep": 1},
+         batch_size=cfg.batch_size.inlet,
+         parameterization=parameterization,
+@@ -270,4 +249,5 @@
+         geometry=outlet_geom,
+         outvar={"p": 0},
++        lambda_weighting={"p": 10},
+         batch_size=cfg.batch_size.outlet,
+         parameterization=parameterization,
+@@ -304,5 +284,4 @@
+             "velocity_wall_normal_wf": 0,
+             "velocity_wall_parallel_wf": 0,
+-            "k_wf": 0,
+             "ep_wf": 0,
+             "wall_shear_stress_x_wf": 0,
+@@ -312,5 +291,4 @@
+             "velocity_wall_normal_wf": 100,
+             "velocity_wall_parallel_wf": 100,
+-            "k_wf": 10,
+             "ep_wf": 1,
+             "wall_shear_stress_x_wf": 100,
+@@ -338,4 +316,11 @@
+         outvar={"continuity": 0, "momentum_x": 0, "momentum_y": 0, "k_equation": 0, "ep_equation": 0},
+         batch_size=cfg.batch_size.interior_far_field,
++        lambda_weighting={
++            "continuity": 100,
++            "momentum_x": 1000,
++            "momentum_y": 1000,
++            "k_equation": 10,
++            "ep_equation": 1,
++        },
+         criteria=Or(
+             x <= -near_field_channel_length * x_fraction_near_field,
+@@ -355,9 +340,9 @@
+         batch_size=cfg.batch_size.interior_near_field,
+         lambda_weighting={
+-            "continuity": 2 * Max(Symbol("sdf"), 0),
+-            "momentum_x": 2 * Max(Symbol("sdf"), 0),
+-            "momentum_y": 2 * Max(Symbol("sdf"), 0),
+-            "k_equation": 2 * Max(Symbol("sdf"), 0),
+-            "ep_equation": 2 * Max(Symbol("sdf"), 0),
++            "continuity": 100 * Max(Symbol("sdf"), 0),
++            "momentum_x": 1000 * Max(Symbol("sdf"), 0),
++            "momentum_y": 1000 * Max(Symbol("sdf"), 0),
++            "k_equation": 10 * Max(Symbol("sdf"), 0),
++            "ep_equation": 1 * Max(Symbol("sdf"), 0),
+         },
+         parameterization=parameterization,
+--- M06a/custom_aggregator.py
++++ M06b/custom_aggregator.py
+@@ -57,5 +57,5 @@
+ 
+         smoothness = 0.0005  # use 0.0005 to smoothen the transition over ~10k steps
+-        decay_weight = (torch.tanh((20000 - step.float()) * smoothness) + 1.0) * 0.5
++        decay_weight = (torch.tanh((5000 - step.float()) * smoothness) + 1.0) * 0.5
+ 
+         # Add losses

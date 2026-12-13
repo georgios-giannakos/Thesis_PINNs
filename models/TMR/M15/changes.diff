@@ -1,0 +1,307 @@
+--- M12/airfoil_ke_corrected.py
++++ M15/airfoil_ke_corrected.py
+@@ -19,5 +19,5 @@
+ import torch.nn.functional as F
+ from math import log as math_log
+-from sympy import Symbol, Or, Max
++from sympy import Symbol
+ 
+ import physicsnemo.sym
+@@ -36,4 +36,5 @@
+ 
+ from custom_airfoil_geometry import AirfoilInChannel
++from graded_sampling import outer_bounds, make_graded_regions
+ from sampling_solver import InferenceScheduledResamplingSolver, sampling_setup
+ # Importing the custom k-epsilon models and initialization
+@@ -80,7 +81,10 @@
+     # fmt: on
+ 
+-    channel_length = 15.0 / 2
+-    channel_height = 10.0 / 2
+-    x_fraction = 0.3
++    # 20c upstream of LE and downstream of TE; top/bottom at +/-20c.
++    exterior_bounds = outer_bounds(float(cfg.custom.farfield_chords))
++    outer_xmin, outer_xmax, outer_ymin, outer_ymax = exterior_bounds
++    channel_length = outer_xmax - outer_xmin
++    channel_height = outer_ymax - outer_ymin
++    x_fraction = -outer_xmin / channel_length
+ 
+     channel = Channel2D(
+@@ -114,8 +118,18 @@
+         include_channel_boundary=False,
+         airfoil_resolution=int(cfg.custom.airfoil_resolution),
+-    )
+-
+-    far_criteria = Or(x <= near_xmin, x >= near_xmax, y <= near_ymin, y >= near_ymax)
+-    far_area = channel_length*channel_height-near_field_channel_length*near_field_channel_height
++        device="cpu",
++    )
++
++    # Disjoint body-fitted near block and geometrically graded outer block.
++    # The adapter retains physical Jacobian weights; do not override their area.
++    volume_near_field, volume_far_field = make_graded_regions(
++        volume_near_field, parameterization,
++        (near_xmin, near_xmax, near_ymin, near_ymax), exterior_bounds,
++        reynolds=float(cfg.custom.reynolds_number),
++        target_y_plus=float(cfg.custom.sampling_target_y_plus),
++        growth_ratio=float(cfg.custom.sampling_growth_ratio),
++        near_batch_size=int(cfg.batch_size.interior_near_field),
++        far_batch_size=int(cfg.batch_size.interior_far_field),
++    )
+ 
+     ###########
+@@ -220,4 +234,5 @@
+         outvar={"u": u_inlet, "v": 0, "k": k_inlet_val, "ep": ep_inlet_val},
+         batch_size=cfg.batch_size.inlet,
++        lambda_weighting={'u': 1.0, 'v': 1.0, 'k': 1.0, 'ep': 1.0},
+         fixed_dataset=False,
+         num_workers=0,
+@@ -232,4 +247,5 @@
+         outvar={"p": 0},
+         batch_size=cfg.batch_size.outlet,
++        lambda_weighting={'p': 1.0},
+         fixed_dataset=False,
+         num_workers=0,
+@@ -244,4 +260,5 @@
+         outvar={"u": u_inlet, "v": 0, "k": k_inlet_val, "ep": ep_inlet_val},
+         batch_size=cfg.batch_size.top_bot,
++        lambda_weighting={'u': 1.0, 'v': 1.0, 'k': 1.0, 'ep': 1.0},
+         fixed_dataset=False,
+         num_workers=0,
+@@ -257,4 +274,5 @@
+         outvar={"u": 0, "v": 0, "k": 0},
+         batch_size=cfg.batch_size.airfoil,
++        lambda_weighting={'u': 1.0, 'v': 1.0, 'k': 1.0},
+         fixed_dataset=False,
+         num_workers=0,
+@@ -269,4 +287,5 @@
+         outvar={"u_init": 0, "v_init": 0, "p_init": 0, "k_init": 0, "ep_init": 0},
+         batch_size=cfg.batch_size.interior_near_field,
++        lambda_weighting={'u_init': 1.0, 'v_init': 1.0, 'p_init': 1.0, 'k_init': 1.0, 'ep_init': 1.0},
+         fixed_dataset=False,
+         num_workers=0,
+@@ -278,8 +297,8 @@
+     interior_init_far_field = PointwiseInteriorConstraint(
+         nodes=nodes,
+-        geometry=cached("interior_init_far_field", channel, far_area),
++        geometry=cached("interior_init_far_field", volume_far_field),
+         outvar={"u_init": 0, "v_init": 0, "p_init": 0, "k_init": 0, "ep_init": 0},
+         batch_size=cfg.batch_size.interior_far_field,
+-        criteria=far_criteria,
++        lambda_weighting={'u_init': 1.0, 'v_init': 1.0, 'p_init': 1.0, 'k_init': 1.0, 'ep_init': 1.0},
+         fixed_dataset=False,
+         num_workers=0,
+@@ -289,11 +308,11 @@
+ 
+     # Interior constraints for the far-field: outside the near rectangle.
+-    # Use the same Boolean definition for training and far-field inference.
++    # The graded far block excludes the near rectangle by construction.
+     interior_far_field = PointwiseInteriorConstraint(
+         nodes=nodes,
+-        geometry=cached("interior_far_field", channel, far_area),
++        geometry=cached("interior_far_field", volume_far_field),
+         outvar={"continuity": 0, "momentum_x": 0, "momentum_y": 0, "k_equation": 0, "ep_equation": 0},
+         batch_size=cfg.batch_size.interior_far_field,
+-        criteria=far_criteria,
++        lambda_weighting={'continuity': 1.0, 'momentum_x': 1.0, 'momentum_y': 1.0, 'k_equation': 1.0, 'ep_equation': 1.0},
+         fixed_dataset=False,
+         num_workers=0,
+@@ -302,7 +321,5 @@
+     domain.add_constraint(interior_far_field, "interior_far_field")
+ 
+-    # Restore the ORIGINAL near-field SDF residual weighting from k_e_ree6.
+-    # In the absence of near-wall treatment, reduce standard k-epsilon PDE
+-    # residual enforcement as SDF approaches the solid airfoil.
++    # Constant pointwise lambda; SDF retained only as geometry metadata.
+     interior_near_field = PointwiseInteriorConstraint(
+         nodes=nodes,
+@@ -311,9 +328,9 @@
+         batch_size=cfg.batch_size.interior_near_field,
+         lambda_weighting={
+-            "continuity": 2 * Max(Symbol("sdf"), 0),
+-            "momentum_x": 2 * Max(Symbol("sdf"), 0),
+-            "momentum_y": 2 * Max(Symbol("sdf"), 0),
+-            "k_equation": 2 * Max(Symbol("sdf"), 0),
+-            "ep_equation": 2 * Max(Symbol("sdf"), 0),
++            "continuity": 1.0,
++            "momentum_x": 1.0,
++            "momentum_y": 1.0,
++            "k_equation": 1.0,
++            "ep_equation": 1.0,
+         },
+         fixed_dataset=False,
+@@ -358,8 +375,7 @@
+             parameterization=parameterization,
+         )
+-        sample_far_field = channel.sample_interior(
++        sample_far_field = volume_far_field.sample_interior(
+             n_interior_points,
+-            criteria=far_criteria,
+-            quasirandom=True,
++            rand_seed=10000 + inferencer_id,
+             parameterization=parameterization,
+         )
+@@ -371,4 +387,5 @@
+                 "x": sample_near_field["x"],
+                 "y": sample_near_field["y"],
++                "area": sample_near_field["area"],
+                 "alpha": alpha_inference * np.ones_like(sample_near_field["y"]),
+                 "camber": camber_inference * np.ones_like(sample_near_field["y"]),
+@@ -376,5 +393,5 @@
+             },
+             output_names=["u", "v", "p", "k", "ep"],
+-            batch_size=n_interior_points,
++            batch_size=min(n_interior_points, int(cfg.custom.get("inference_batch_size", 1024))),
+             plotter=InferencerPlotter(),
+         )
+@@ -406,4 +423,5 @@
+                 "x": sample_far_field["x"],
+                 "y": sample_far_field["y"],
++                "area": sample_far_field["area"],
+                 "alpha": alpha_inference * np.ones_like(sample_far_field["y"]),
+                 "camber": camber_inference * np.ones_like(sample_far_field["y"]),
+@@ -411,5 +429,5 @@
+             },
+             output_names=["u", "v", "p", "k", "ep"],
+-            batch_size=n_interior_points,
++            batch_size=min(n_interior_points, int(cfg.custom.get("inference_batch_size", 1024))),
+             plotter=InferencerPlotter(),
+         )
+--- M12/conf/config.yaml
++++ M15/conf/config.yaml
+@@ -35,6 +35,9 @@
+ cuda_graphs: false
+ jit: false
+-network_dir: network_checkpoint_ke_noslip
++network_dir: network_checkpoint_ke_noslip_20c_lambda1_rad
+ custom:
++  farfield_chords: 20.0
++  sampling_growth_ratio: 1.15
++  sampling_target_y_plus: 0.5
+   reynolds_number: 6000000.0
+   resample_interval_steps: 1000
+@@ -47,2 +50,11 @@
+   thickness_min: 0.12
+   thickness_max: 0.12
++  rad_enabled: true
++  rad_start_step: 30000
++  rad_candidate_points: 229000
++  rad_score_batch_size: 512
++  rad_exponent: 1.0
++  rad_floor: 1.0
++  rad_pde_budget: 14000
++  rad_total_budget: 0
++  inference_batch_size: 1024
+--- M12/sampling_solver.py
++++ M15/sampling_solver.py
+@@ -1,6 +1,11 @@
+ # SPDX-License-Identifier: Apache-2.0
++"""Periodic refresh with optional residual-guided replacement of PDE batches."""
++import json
++from pathlib import Path
++import numpy as np
+ from physicsnemo.sym.solver import Solver
+ from dynamic_sampling import CachedGeometry, constraint_seed, refresh_due
+ from custom_airfoil_geometry import AirfoilInChannel
++from adaptive_sampling import score_graph, select_rad
+ 
+ 
+@@ -9,12 +14,81 @@
+         self.caches=caches
+         self.interval=interval
++        self.rad_enabled=bool(cfg.custom.get('rad_enabled',True))
++        self.rad_start=int(cfg.custom.get('rad_start_step',30000 if 'interior_init' in domain.constraints else 10000))
++        self.rad_pool=int(cfg.custom.get('rad_candidate_points',229000))
++        self.rad_chunk=int(cfg.custom.get('rad_score_batch_size',512))
++        self.rad_exponent=float(cfg.custom.get('rad_exponent',1.0))
++        self.rad_floor=float(cfg.custom.get('rad_floor',1.0))
++        self.pde_budget=int(cfg.custom.get('rad_pde_budget',14000))
++        self.active={name:int(getattr(cfg.batch_size,name)) for name in ('interior_near_field','interior_far_field')}
++        self.total_budget=int(cfg.custom.get('rad_total_budget',0))
++        self.total_points=sum(self.active.values())*(2 if 'interior_init' in domain.constraints else 1)+sum(int(getattr(cfg.batch_size,k)) for k in ('inlet','outlet','top_bot','airfoil'))
++        if self.total_budget>0 and self.total_points>self.total_budget:
++            raise ValueError(f'Total constraint point count {self.total_points} exceeds {self.total_budget}; reduce batch sizes')
++        self.last_refresh=-1
++        self.is_training_run=cfg.get('run_mode','train')=='train'
++        if self.rad_start<0 or not 1<=self.rad_chunk<=self.pde_budget or not np.isfinite(self.rad_exponent) or self.rad_exponent<0 or not np.isfinite(self.rad_floor) or self.rad_floor<=0:
++            raise ValueError('Invalid RAD settings')
++        if self.rad_enabled and (sum(self.active.values())>self.pde_budget or self.rad_pool<sum(self.active.values())):
++            raise ValueError('RAD pool must cover PDE batches; PDE batch budget exceeded')
+         super().__init__(cfg,domain)
++        if self.rad_enabled and self.manager.distributed:
++            raise ValueError('RAD integration supports single-process training only')
++        print(f'Constraint point counts: PDE={sum(self.active.values())}, all={self.total_points}; RAD chunk={self.rad_chunk}',flush=True)
++
++    def _adapt(self,cache,step,n,pool):
++        constraint=self.domain.constraints[cache.name]
++        # Use exactly the live graph used for the corresponding PDE constraint.
++        equations=['continuity','momentum_x','momentum_y']
++        if 'interior_init' in self.domain.constraints:
++            equations+=['k_equation','ep_equation']
++        epoch=step//self.interval
++        seeds=np.random.SeedSequence([cache.seed,epoch,9173]).generate_state(2)
++        data=cache.source.sample_interior(pool,rand_seed=int(seeds[0])%2147483647)
++        scores=score_graph(constraint.model,data,constraint.device,self.rad_chunk,equations)
++        selected,stats=select_rad(data,scores,n,int(seeds[1]),self.rad_exponent,self.rad_floor)
++        return selected,stats
+ 
+     def record_inferencers(self,step):
+         result=super().record_inferencers(step)
+-        if refresh_due(step,self.interval):
++        step=int(step)
++        if not self.is_training_run or not refresh_due(step,self.interval) or step==self.last_refresh:
++            return result
++        epoch=step//self.interval
++        adapt=self.rad_enabled and step>=self.rad_start
++        updated={}
++        stats={}
++        if adapt:
++            total=sum(self.active.values())
++            near=self.rad_pool*self.active['interior_near_field']//total
++            pools={'interior_near_field':near,'interior_far_field':self.rad_pool-near}
++            # Prepare both regions before changing any active cache.
+             for cache in self.caches:
+-                cache.reset(int(step)//self.interval)
+-            print(f"[step {step}] Collocation caches refreshed; next batch uses a new seed.",flush=True)
++                if cache.name in self.active:
++                    updated[cache.name],stats[cache.name]=self._adapt(cache,step,self.active[cache.name],pools[cache.name])
++        for cache in self.caches:
++            cache.reset(epoch)
++            if cache.name in updated:
++                cache.cache[('sample_interior',self.active[cache.name])]=updated[cache.name]
++        self.last_refresh=step
++        mode='RAD-HT' if adapt else 'graded'
++        log={'step':step,'epoch':epoch,'mode':mode,'regions':stats}
++        path=Path(self.network_dir)/'sampling_history.jsonl'
++        path.parent.mkdir(parents=True,exist_ok=True)
++        if adapt:
++            latest=path.parent/'rad_latest'
++            latest.mkdir(exist_ok=True)
++            from preview_sampling import write_cloud
++            for name,data in updated.items():
++                eq=['continuity','momentum_x','momentum_y']
++                if 'interior_init' in self.domain.constraints:
++                    eq+=['k_equation','ep_equation']
++                fields=dict(data)
++                for key in eq:
++                    fields['lambda_'+key]=np.ones_like(data['x'])
++                write_cloud(latest/name,fields)
++            (latest/'step.json').write_text(json.dumps(log,indent=2))
++        with path.open('a') as f: f.write(json.dumps(log)+'\n')
++        print(f'[step {step}] {mode} refresh; {stats}',flush=True)
+         return result
+ 
+@@ -23,9 +97,10 @@
+     interval=int(cfg.custom.resample_interval_steps)
+     if interval<=0 or interval!=int(cfg.training.rec_inference_freq) or cfg.cuda_graphs:
+-        raise ValueError("Match inference and resample intervals; disable CUDA graphs.")
++        raise ValueError('Match inference and resample intervals; disable CUDA graphs.')
+     caches=[]
+     def cached(name,source,measure=None):
+-        c=CachedGeometry(source,constraint_seed(name,cfg.custom.sampling_seed),
+-                         measure,explicit_seed=isinstance(source,AirfoilInChannel))
++        c=CachedGeometry(source,constraint_seed(name,cfg.custom.sampling_seed),measure,
++                         explicit_seed=(isinstance(source,AirfoilInChannel) or getattr(source,'supports_rand_seed',False)))
++        c.name=name
+         caches.append(c)
+         return c

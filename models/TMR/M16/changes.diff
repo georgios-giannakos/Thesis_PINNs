@@ -1,0 +1,314 @@
+--- M15/airfoil_ke_corrected.py
++++ M16/airfoil_ke_corrected.py
+@@ -16,7 +16,5 @@
+ 
+ import numpy as np
+-import torch.nn as nn
+-import torch.nn.functional as F
+-from math import log as math_log
++import torch
+ from sympy import Symbol
+ 
+@@ -39,27 +37,7 @@
+ from sampling_solver import InferenceScheduledResamplingSolver, sampling_setup
+ # Importing the custom k-epsilon models and initialization
+-from custom_k_ep_corrected import kEpsilonInit, kEpsilon
+-
+-
+-class PositiveTurbulenceFields(nn.Module):
+-    """Smooth, strictly positive k and epsilon for finite NN outputs.
+-
+-    PyTorch's native softplus is numerically stabilized and differentiable,
+-    including its higher-order derivatives required by the PDE nodes.
+-    """
+-
+-    def __init__(self, k_inlet, ep_inlet, floor=1.0e-12):
+-        super().__init__()
+-        if not (0 < floor < min(k_inlet, ep_inlet)):
+-            raise ValueError("Floor must be positive and below both inlet values.")
+-        self.floor = float(floor)
+-        self.k_scale = float((k_inlet - floor) / math_log(2.0))
+-        self.ep_scale = float((ep_inlet - floor) / math_log(2.0))
+-
+-    def forward(self, invar):
+-        return {
+-            "k": self.floor + self.k_scale * F.softplus(invar["k_star"]),
+-            "ep": self.floor + self.ep_scale * F.softplus(invar["ep_star"]),
+-        }
++from custom_k_ep_corrected import kEpsilonInit, kEpsilon, TurbulenceBoundaryDiagnostics
++from turbulence_scaling import PositiveTurbulenceFields
++from diagnostics import diagnostic_sets, diagnostic_outputs
+ 
+ 
+@@ -168,4 +146,6 @@
+     # Networks
+     ###########
++    # Same network initialization seed in both matched experiments.
++    torch.manual_seed(int(cfg.custom.network_seed))
+     # Decoupled architecture: Separate networks for velocity, pressure, and turbulence variables.
+     # This prevents the different scales and gradients from interfering with each other (feature bleed).
+@@ -205,4 +185,5 @@
+         k_ep_init.make_nodes()
+         + k_ep_model.make_nodes()
++        + TurbulenceBoundaryDiagnostics(nu, k_inlet_val, ep_inlet_val).make_nodes()
+         + [
+             Node(
+@@ -210,5 +191,7 @@
+                 outputs=["k", "ep"],
+                 evaluate=PositiveTurbulenceFields(
+-                    k_inlet_val, ep_inlet_val, floor=1.0e-12
++                    k_inlet_val, ep_inlet_val, floor=1.0e-12,
++                    k_scale=float(cfg.custom.k_output_scale),
++                    ep_scale=float(cfg.custom.ep_output_scale)
+                 ),
+                 name="positive_turbulence_fields",
+@@ -232,7 +215,7 @@
+         nodes=nodes,
+         geometry=cached("inlet", inlet_geom, channel_height),
+-        outvar={"u": u_inlet, "v": 0, "k": k_inlet_val, "ep": ep_inlet_val},
++        outvar={"u": u_inlet, "v": 0, "k_bc_rel": 0, "ep_bc_rel": 0},
+         batch_size=cfg.batch_size.inlet,
+-        lambda_weighting={'u': 1.0, 'v': 1.0, 'k': 1.0, 'ep': 1.0},
++        lambda_weighting={'u': 1.0, 'v': 1.0, 'k_bc_rel': 1.0, 'ep_bc_rel': 1.0},
+         fixed_dataset=False,
+         num_workers=0,
+@@ -258,7 +241,7 @@
+         nodes=nodes,
+         geometry=cached("top_bot", channel, 2*channel_length),
+-        outvar={"u": u_inlet, "v": 0, "k": k_inlet_val, "ep": ep_inlet_val},
++        outvar={"u": u_inlet, "v": 0, "k_bc_rel": 0, "ep_bc_rel": 0},
+         batch_size=cfg.batch_size.top_bot,
+-        lambda_weighting={'u': 1.0, 'v': 1.0, 'k': 1.0, 'ep': 1.0},
++        lambda_weighting={'u': 1.0, 'v': 1.0, 'k_bc_rel': 1.0, 'ep_bc_rel': 1.0},
+         fixed_dataset=False,
+         num_workers=0,
+@@ -272,7 +255,7 @@
+         nodes=nodes,
+         geometry=cached("airfoil", volume_near_field),
+-        outvar={"u": 0, "v": 0, "k": 0},
++        outvar={"u": 0, "v": 0, "k_wall_scaled": 0},
+         batch_size=cfg.batch_size.airfoil,
+-        lambda_weighting={'u': 1.0, 'v': 1.0, 'k': 1.0},
++        lambda_weighting={'u': 1.0, 'v': 1.0, 'k_wall_scaled': 1.0},
+         fixed_dataset=False,
+         num_workers=0,
+@@ -392,5 +375,5 @@
+                 "thickness": thickness_inference * np.ones_like(sample_near_field["y"]),
+             },
+-            output_names=["u", "v", "p", "k", "ep"],
++            output_names=["u", "v", "p", "k", "ep", "nu_t_over_nu"],
+             batch_size=min(n_interior_points, int(cfg.custom.get("inference_batch_size", 1024))),
+             plotter=InferencerPlotter(),
+@@ -411,5 +394,5 @@
+                 "area": sample_boundary["area"],
+             },
+-            output_names=["u", "v", "p", "k", "ep", "u__x", "u__y", "v__x", "v__y"],
++            output_names=["u", "v", "p", "k", "ep", "nu_t_over_nu", "k_wall_scaled", "u__x", "u__y", "v__x", "v__y"],
+             batch_size=n_boundary_points,
+             requires_grad=True,  # Record wall velocity derivatives using AD.
+@@ -428,5 +411,5 @@
+                 "thickness": thickness_inference * np.ones_like(sample_far_field["y"]),
+             },
+-            output_names=["u", "v", "p", "k", "ep"],
++            output_names=["u", "v", "p", "k", "ep", "nu_t_over_nu"],
+             batch_size=min(n_interior_points, int(cfg.custom.get("inference_batch_size", 1024))),
+             plotter=InferencerPlotter(),
+@@ -439,4 +422,19 @@
+                    camber_inference=(float(cfg.custom.camber_min)+float(cfg.custom.camber_max))/2,
+                    thickness_inference=(float(cfg.custom.thickness_min)+float(cfg.custom.thickness_max))/2)
++
++    # Fixed independent diagnostic sets; never enter the training cache or RAD pool.
++    if bool(cfg.custom.diagnostics_enabled):
++        for name, data in diagnostic_sets(
++            volume_near_field, volume_far_field, parameterization, exterior_bounds,
++            near_xmin, int(cfg.custom.diagnostics_seed),
++            int(cfg.custom.diagnostics_points_per_region),
++            int(cfg.custom.diagnostics_boundary_points),
++        ).items():
++            outputs, needs_ad = diagnostic_outputs(name)
++            domain.add_inferencer(PointwiseInferencer(
++                nodes=nodes, invar=data, output_names=outputs,
++                batch_size=int(cfg.custom.diagnostics_batch_size),
++                requires_grad=needs_ad,
++            ), name)
+ 
+     # Random inferencers (disabled for the single 0-degree baseline).
+--- M15/conf/config.yaml
++++ M16/conf/config.yaml
+@@ -35,5 +35,6 @@
+ cuda_graphs: false
+ jit: false
+-network_dir: network_checkpoint_ke_noslip_20c_lambda1_rad
++save_filetypes: 'vtk,np'
++network_dir: network_checkpoint_ke_20c_v2_graded
+ custom:
+   farfield_chords: 20.0
+@@ -50,5 +51,5 @@
+   thickness_min: 0.12
+   thickness_max: 0.12
+-  rad_enabled: true
++  rad_enabled: false
+   rad_start_step: 30000
+   rad_candidate_points: 229000
+@@ -59,2 +60,10 @@
+   rad_total_budget: 0
+   inference_batch_size: 1024
++  network_seed: 1701
++  k_output_scale: 1.0e-3
++  ep_output_scale: 1.0e-2
++  diagnostics_enabled: true
++  diagnostics_seed: 92821
++  diagnostics_points_per_region: 2048
++  diagnostics_boundary_points: 512
++  diagnostics_batch_size: 256
+--- M15/custom_k_ep_corrected.py
++++ M16/custom_k_ep_corrected.py
+@@ -50,5 +50,5 @@
+         vx, vy = v.diff(x), v.diff(y)
+ 
+-        # Positivity comes from the exponential network outputs. Tiny numerical
++        # Positivity comes from the shifted-softplus network outputs. Tiny numerical
+         # guards are many orders smaller than the prescribed inlet k and ep.
+         nu_t = C_MU * k**2 / (ep + 1e-20)
+@@ -91,2 +91,16 @@
+             "ep_equation": transport_ep/(ep_ref*u_ref/chord),
+         }
++
++class TurbulenceBoundaryDiagnostics(PDE):
++    """Dimensionless BC residuals and physical viscosity ratio, no new PDEs."""
++    def __init__(self, nu, k_inlet, ep_inlet):
++        if min(nu, k_inlet, ep_inlet) <= 0:
++            raise ValueError("Positive viscosity and freestream references required")
++        x, y = Symbol("x"), Symbol("y")
++        k, ep = Function("k")(x, y), Function("ep")(x, y)
++        self.equations = {
++            "k_bc_rel": (k-k_inlet)/k_inlet,
++            "ep_bc_rel": (ep-ep_inlet)/ep_inlet,
++            "k_wall_scaled": k/k_inlet,
++            "nu_t_over_nu": C_MU*k**2/((ep+1e-20)*nu),
++        }
+--- M15/preview_sampling.py
++++ M16/preview_sampling.py
+@@ -4,14 +4,14 @@
+ import argparse
+ import json
+-import os
+ from pathlib import Path
+ from types import SimpleNamespace
+ import xml.etree.ElementTree as ET
+ 
+-os.environ['CUDA_VISIBLE_DEVICES'] = ''
+ import numpy as np
+ import yaml
+ from graded_sampling import make_graded_regions, outer_bounds
+ from dynamic_sampling import CachedGeometry, constraint_seed
++from cloud_io import write_cloud
++from diagnostics import diagnostic_sets
+ 
+ 
+@@ -97,30 +97,4 @@
+         return {k:np.asarray(v,dtype=np.float32).reshape(-1,1) for k,v in
+                 dict(x=x,y=y,normal_x=nx,normal_y=ny,**{k:np.full(n,v) for k,v in self.params.items()}).items()}
+-
+-
+-def vtk_array(parent, name, a, dtype='Float64', components=1):
+-    attrs = {'type':dtype,'format':'ascii','NumberOfComponents':str(components)}
+-    if name is not None: attrs['Name']=name
+-    node = ET.SubElement(parent,'DataArray',attrs)
+-    arr = np.asarray(a).ravel()
+-    node.text = ' '.join(map(str,arr.tolist())) if dtype.startswith('Int') else ' '.join(format(float(v),'.17g') for v in arr)
+-
+-
+-def write_cloud(base, data):
+-    n = len(data['x'])
+-    root = ET.Element('VTKFile',type='PolyData',version='0.1',byte_order='LittleEndian')
+-    piece = ET.SubElement(ET.SubElement(root,'PolyData'),'Piece',NumberOfPoints=str(n),NumberOfVerts=str(n),NumberOfLines='0',NumberOfStrips='0',NumberOfPolys='0')
+-    pd = ET.SubElement(piece,'PointData')
+-    for key,value in data.items():
+-        a = np.asarray(value).reshape(n,-1)
+-        if not np.isfinite(a).all(): raise ValueError(f'Nonfinite {base}: {key}')
+-        vtk_array(pd,key,a,components=a.shape[1])
+-    xyz = np.column_stack([data['x'],data['y'],np.zeros(n)])
+-    vtk_array(ET.SubElement(piece,'Points'),None,xyz,components=3)
+-    verts=ET.SubElement(piece,'Verts')
+-    vtk_array(verts,'connectivity',np.arange(n),'Int64')
+-    vtk_array(verts,'offsets',np.arange(1,n+1),'Int64')
+-    ET.ElementTree(root).write(base.with_suffix('.vtp'),encoding='utf-8',xml_declaration=True)
+-    np.savez_compressed(base.with_suffix('.npz'),**data)
+ 
+ 
+@@ -186,6 +160,6 @@
+     eq=['continuity','momentum_x','momentum_y']
+     if a.model=='ke':
+-        for name in ('inlet','top_bot'): bc[name].update(k=k,ep=ep)
+-        bc['airfoil']['k']=0
++        for name in ('inlet','top_bot'): bc[name].update(k_bc_rel=0,ep_bc_rel=0)
++        bc['airfoil']['k_wall_scaled']=0
+         eq+=['k_equation','ep_equation']
+     specs=[]
+@@ -214,4 +188,7 @@
+             data['true_'+key]=np.full((count,1),val,dtype=np.float32)
+             data['lambda_'+key]=np.ones((count,1),np.float32)
++        if a.model=='ke' and name in ('inlet','top_bot','airfoil'):
++            data['target_k_physical']=np.full((count,1),0 if name=='airfoil' else k,np.float32)
++            if name!='airfoil': data['target_ep_physical']=np.full((count,1),ep,np.float32)
+         write_cloud(a.out/'constraints'/name,data)
+         groups['constraints'][name]=count
+@@ -225,4 +202,9 @@
+         groups['inferencers'][name]=count
+         print(f'{name}: {count:,} points',flush=True)
++    if a.model=='ke' and c.get('diagnostics_enabled',True):
++        for name,data in diagnostic_sets(gn,gf,param,ext,near[0],int(c['diagnostics_seed']),
++                int(c['diagnostics_points_per_region']),int(c['diagnostics_boundary_points'])).items():
++            write_cloud(a.out/'inferencers'/name,data)
++            groups['inferencers'][name]=len(data['x'])
+     for group in groups: write_multiblock(a.out/(group+'.vtm'),{group:groups[group]})
+     write_multiblock(a.out/'all_sampling.vtm',groups)
+--- M15/sampling_solver.py
++++ M16/sampling_solver.py
+@@ -8,4 +8,6 @@
+ from custom_airfoil_geometry import AirfoilInChannel
+ from adaptive_sampling import score_graph, select_rad
++from cloud_io import write_cloud
++from diagnostics import record_diagnostics
+ 
+ 
+@@ -27,4 +29,8 @@
+             raise ValueError(f'Total constraint point count {self.total_points} exceeds {self.total_budget}; reduce batch sizes')
+         self.last_refresh=-1
++        self.last_diagnostics=-1
++        self.diagnostics_enabled=bool(cfg.custom.get('diagnostics_enabled',False))
++        if self.diagnostics_enabled and 'np' not in cfg.save_filetypes:
++            raise ValueError('Diagnostics require save_filetypes containing np')
+         self.is_training_run=cfg.get('run_mode','train')=='train'
+         if self.rad_start<0 or not 1<=self.rad_chunk<=self.pde_budget or not np.isfinite(self.rad_exponent) or self.rad_exponent<0 or not np.isfinite(self.rad_floor) or self.rad_floor<=0:
+@@ -33,5 +39,5 @@
+             raise ValueError('RAD pool must cover PDE batches; PDE batch budget exceeded')
+         super().__init__(cfg,domain)
+-        if self.rad_enabled and self.manager.distributed:
++        if (self.rad_enabled or self.diagnostics_enabled) and self.manager.distributed:
+             raise ValueError('RAD integration supports single-process training only')
+         print(f'Constraint point counts: PDE={sum(self.active.values())}, all={self.total_points}; RAD chunk={self.rad_chunk}',flush=True)
+@@ -53,4 +59,7 @@
+         result=super().record_inferencers(step)
+         step=int(step)
++        if self.diagnostics_enabled and self.is_training_run and step!=self.last_diagnostics:
++            record_diagnostics(self.network_dir,step)
++            self.last_diagnostics=step
+         if not self.is_training_run or not refresh_due(step,self.interval) or step==self.last_refresh:
+             return result
+@@ -79,5 +88,4 @@
+             latest=path.parent/'rad_latest'
+             latest.mkdir(exist_ok=True)
+-            from preview_sampling import write_cloud
+             for name,data in updated.items():
+                 eq=['continuity','momentum_x','momentum_y']
+--- M15/test_graded_sampling.py
++++ M16/test_graded_sampling.py
+@@ -177,5 +177,5 @@
+             config = root/'conf'/name
+             if not config.exists():
+-                continue  # actual user YAML not supplied in this patch package
++                self.fail(f'Missing configuration {config}')
+             text = config.read_text()
+             for line in ('  inlet: 640', '  outlet: 640', '  top_bot: 640',

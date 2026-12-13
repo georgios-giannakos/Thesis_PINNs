@@ -1,0 +1,101 @@
+--- M03/conf/config.yaml
++++ M06a/conf/config.yaml
+@@ -1,30 +1,49 @@
+-defaults:
++# SPDX-FileCopyrightText: Copyright (c) 2023 - 2024 NVIDIA CORPORATION & AFFILIATES.
++# SPDX-FileCopyrightText: All rights reserved.
++# SPDX-License-Identifier: Apache-2.0
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++defaults :
+   - physicsnemo_default
+-  - optimizer: adam
+-  - scheduler: tf_exponential_lr
+-  - loss: custom-aggregator  # Εδώ καλείς πλέον τον aggregator
++  - arch:
++      - fourier
++      - fully_connected
++  - optimizer : adam
++  - scheduler : tf_exponential_lr
++  - loss : custom-aggregator
+   - _self_
+ 
+-arch:
+-  fully_connected:
+-    arch_type: fully_connected
+-    layer_size: 512
+-    nr_layers: 6
+-    skip_connections: false
+-    activation_fn: silu
+-    adaptive_activations: false
+-    weight_norm: true
++jit : false
++scheduler : 
++  decay_rate : 0.95
++  decay_steps : 8000
+ 
+-scheduler:
+-  decay_rate: 0.95
+-  decay_steps: 8000
++network_dir : "network_checkpoint"
++initialization_network_dir : "../u_tau_lookup/network_checkpoint/"
++save_filetypes : "vtk,npz,vtp"
+ 
+-optimizer:
+-  lr: 1e-4
++cuda_graphs: False
++
++optimizer: 
++  lr : 1e-4
+ 
+ training:
+-  rec_results_freq: 1000
+-  rec_constraint_freq: 10000
+-  max_steps: 400000
++  rec_validation_freq: 1000
++  rec_inference_freq: 1000
++  rec_monitor_freq: 1000
++  rec_constraint_freq: 1000
++  max_steps : 400000
++
+ 
+ batch_size:
+@@ -33,6 +52,4 @@
+   top_bot: 640
+   airfoil: 512
+-  interior_far_field: 6000
++  interior_far_field: 7000
+   interior_near_field: 7000
+-
+-cuda_graphs: False
+--- M03/conf/loss/custom-aggregator.yaml
++++ M06a/conf/loss/custom-aggregator.yaml
+@@ -1 +1,17 @@
+-_target_ : custom_aggregator.CustomSum+# SPDX-FileCopyrightText: Copyright (c) 2023 - 2024 NVIDIA CORPORATION & AFFILIATES.
++# SPDX-FileCopyrightText: All rights reserved.
++# SPDX-License-Identifier: Apache-2.0
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++_target_ : custom_aggregator.CustomSum

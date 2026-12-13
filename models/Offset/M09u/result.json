@@ -1,0 +1,25 @@
+{
+  "key": "M09u",
+  "index": 44,
+  "path": "models/Offset/M09u",
+  "source": "giannakos/old/ver2/D_yplus",
+  "entry": "airfoil_ke_wf.py",
+  "group": "Offset",
+  "title": "Ver2 D · unguarded monitor baseline",
+  "previous": "models/Offset/M08c",
+  "reason": "Measure whether the prescribed offset places samples in the intended wall-law regime. At 132,000 monitor steps mean y⁺ is 29.113 and the archived points fall below the target lower bound of 30. The current D source describes the later guarded implementation, so the exact historical switch remains unverified.",
+  "reynolds": 1000000,
+  "force": {},
+  "history": null,
+  "source_hashes": {
+    "airfoil_ke_wf.py": "a4e615cfb3031d64f8986a7171544dd932b35526d6fc126061b7955d40d54c96",
+    "custom_airfoil_geometry.py": "ba9e2125ce0ebd9ebc8edfc5bba9ca5cebb4df6b4e3f3ba1cb74e0ed2bf582fb",
+    "custom_k_ep_ls.py": "0b3543fb09aa6bdb0cb01cf638ca76d575409ce45cf724d81de4e58e99d55098",
+    "preflight_geometry.py": "b2f6209448c93f9e7d211b41d4faea47d87fc9c15058bf818e885b0148a26b73",
+    "wall_geometry.py": "7fd5ea1f43f2314e10e41a64489e0ca19ec43399e3a65771c74f7692931c1c66",
+    "conf/config.yaml": "c3dc19d85b725442fce8b60dbd1f8cd6c30390216a98bda7045e7626a566a8b9"
+  },
+  "snapshot": "network_checkpoint_ls/constraints/interior_near_field.vtp",
+  "loss_rows": 0,
+  "monitors": 1064
+}

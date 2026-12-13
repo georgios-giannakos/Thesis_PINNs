@@ -1,0 +1,18 @@
+--- M06e/airfoil_ke_wf.py
++++ M07b/airfoil_ke_wf.py
+@@ -146,5 +146,5 @@
+     u_inlet = 1.0
+     chord = 1.0
+-    reynolds_number = 1e6 # Will scale from 1e6 to 1e7 for <1e6, seperation bubbles and transitional detatchments dont work with y+ > 1
++    reynolds_number = 1e7 # Will scale from 1e6 to 1e7 for <1e6, seperation bubbles and transitional detatchments dont work with y+ > 1
+     nu = u_inlet * chord / reynolds_number  # Kinematic viscosity
+ 
+--- M06e/conf/config.yaml
++++ M07b/conf/config.yaml
+@@ -43,5 +43,5 @@
+   rec_monitor_freq: 1000
+   rec_constraint_freq: 1000
+-  max_steps : 400000
++  max_steps : 200000
+ 
+ 

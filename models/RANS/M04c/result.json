@@ -1,0 +1,45 @@
+{
+  "key": "M04c",
+  "index": 12,
+  "path": "models/RANS/M04c",
+  "source": "giannakos/old/0012_0deg/ke/bad/k_e_test_bw",
+  "entry": "airfoil_ke.py",
+  "group": "RANS",
+  "title": "Tight-field weighting trial",
+  "previous": "models/RANS/M04a",
+  "reason": "Add a narrow sampling region and revise the weighting around the section. Differences in point density and loss strength prevent a one-factor interpretation.",
+  "reynolds": 1000000,
+  "force": {
+    "CD_pressure_polygon": 0.003818888319671419,
+    "CL_pressure_polygon": 0.0030846226278780087,
+    "speed_rms": 0.004671251866966486,
+    "nonfinite": 0,
+    "step_from_path": null,
+    "p_inf_upstream_mean": null
+  },
+  "history": {
+    "k": "inferencers3/250626_0deg_backup_BONUS/ke/bad/k_e_test_bw",
+    "step": "345000",
+    "cd": "0.003895904390681119",
+    "cl": "-0.0029822684605951256",
+    "cdp": "0.00372400677086746",
+    "cdv": "0.00017189761981365899",
+    "frac": "4.412264844713148",
+    "wf_Cd": "",
+    "wf_Cl": "",
+    "wf_visc_pct": "",
+    "ref": "0.0065",
+    "method": "Sandia Table 2, Eppler"
+  },
+  "source_hashes": {
+    "airfoil_ke.py": "11643cabee78a1483a5c3532c86f6a89afeb2851a3cc0f5c5d553b231bcb911a",
+    "custom_aggregator.py": "46ab2b3b99152e38076db37c3598c2ec7a2d206eaa77997c4ffd2074f8f75a6c",
+    "custom_airfoil_geometry.py": "5b0cab3b225eb6543413cf42b3d576b62e9bbdc5fc7f3283704fe309ad0c5613",
+    "custom_k_ep_ls.py": "858bf9c9a4fbfaae1408b0845fa7970849eca7c97f20f53dc334004248cb5415",
+    "conf/config.yaml": "6760d59fc4e1072e24cba1a4c1644fde2549a21b2d31e619357014b13aad5546",
+    "conf/loss/custom-aggregator.yaml": "75154b255a85112fb80a89f2524345d24e3ad8ff8396da2ca01e846756268541"
+  },
+  "snapshot": "outputs/airfoil_ke/inferencers/near_field_1.vtp",
+  "loss_rows": 3459,
+  "monitors": 0
+}

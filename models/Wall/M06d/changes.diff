@@ -1,0 +1,30 @@
+--- M06c/airfoil_ke_wf.py
++++ M06d/airfoil_ke_wf.py
+@@ -130,5 +130,5 @@
+     custom_channel_length = 1.2
+     custom_channel_height = 0.4
+-    x_fraction_custom = 0.2  # Το αφήνουμε 0.2 για να έχει 20% του μήκους μπροστά από την αεροτομή
++    x_fraction_custom = 0.1# Το αφήνουμε 0.2 για να έχει 20% του μήκους μπροστά από την αεροτομή
+ 
+     volume_custom_field = AirfoilInChannel(
+@@ -291,5 +291,5 @@
+         lambda_weighting={
+             "velocity_wall_normal_wf": 100,
+-            "velocity_wall_parallel_wf": 100,
++            "velocity_wall_parallel_wf": 1000,
+             "ep_wf": 1,
+             "wall_shear_stress_x_wf": 100,
+@@ -318,5 +318,5 @@
+         batch_size=cfg.batch_size.interior_far_field,
+         lambda_weighting={
+-            "continuity": 100,
++            "continuity": 1000,
+             "momentum_x": 1000,
+             "momentum_y": 1000,
+@@ -341,5 +341,5 @@
+         batch_size=cfg.batch_size.interior_near_field,
+         lambda_weighting={
+-            "continuity": 2 * 100 * Max(Symbol("sdf"), 0),
++            "continuity": 2 * 1000 * Max(Symbol("sdf"), 0),
+             "momentum_x": 2 * 1000 * Max(Symbol("sdf"), 0),
+             "momentum_y": 2 * 1000 * Max(Symbol("sdf"), 0),

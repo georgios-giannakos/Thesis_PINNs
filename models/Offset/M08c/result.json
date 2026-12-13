@@ -1,0 +1,32 @@
+{
+  "key": "M08c",
+  "index": 43,
+  "path": "models/Offset/M08c",
+  "source": "giannakos/old/ver2/C_airfoil_ls_equilibrium",
+  "entry": "airfoil_ke_wf.py",
+  "group": "Offset",
+  "title": "Ver2 C · projected envelope",
+  "previous": "models/Offset/M08b",
+  "reason": "Project to the airfoil envelope and check that the offset lands in the fluid. Resolving the direction of displacement leaves the local logarithmic-layer assumption to be tested.",
+  "reynolds": 1000000,
+  "force": {
+    "CD_pressure_polygon": -6.322428515218023e-05,
+    "CL_pressure_polygon": -6.900316663037594e-06,
+    "speed_rms": 0.0014771727146580815,
+    "nonfinite": 0,
+    "step_from_path": null,
+    "p_inf_upstream_mean": null
+  },
+  "history": null,
+  "source_hashes": {
+    "airfoil_ke_wf.py": "527cd3205dcd0dba2cbc205cb55cee4f0b53ba76147f0eaf6b2f473be17050ec",
+    "custom_airfoil_geometry.py": "ba9e2125ce0ebd9ebc8edfc5bba9ca5cebb4df6b4e3f3ba1cb74e0ed2bf582fb",
+    "custom_k_ep_ls.py": "e816fba44f95506b975694718564229bd2a47250a5d8b1e54b1b13836b142653",
+    "preflight_geometry.py": "b2f6209448c93f9e7d211b41d4faea47d87fc9c15058bf818e885b0148a26b73",
+    "wall_geometry.py": "7fd5ea1f43f2314e10e41a64489e0ca19ec43399e3a65771c74f7692931c1c66",
+    "conf/config.yaml": "1e479dc2cd9611714c52c27fbb256f936e0e4d0f53649423b9c21f88bdeddf93"
+  },
+  "snapshot": "network_checkpoint_ls/inferencers/near_field_1.vtp",
+  "loss_rows": 823,
+  "monitors": 0
+}

@@ -1,0 +1,17 @@
+--- M06d/airfoil_ke_wf.py
++++ M06e/airfoil_ke_wf.py
+@@ -341,9 +341,9 @@
+         batch_size=cfg.batch_size.interior_near_field,
+         lambda_weighting={
+-            "continuity": 2 * 1000 * Max(Symbol("sdf"), 0),
+-            "momentum_x": 2 * 1000 * Max(Symbol("sdf"), 0),
+-            "momentum_y": 2 * 1000 * Max(Symbol("sdf"), 0),
+-            "k_equation": 2 * 10 * Max(Symbol("sdf"), 0),
+-            "ep_equation": 2 * 1 * Max(Symbol("sdf"), 0),
++            "continuity":  1000 ,
++            "momentum_x":  1000 ,
++            "momentum_y":  1000 ,
++            "k_equation":  10 ,
++            "ep_equation":  1 ,
+         },
+         parameterization=parameterization,

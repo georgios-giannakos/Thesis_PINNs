@@ -1,0 +1,90 @@
+--- M10/airfoil_ke_wf.py
++++ M11/airfoil_ke_wf.py
+@@ -1,9 +1,11 @@
+ # SPDX-License-Identifier: Apache-2.0
+-"""NACA0012 PINN: three-stage RANS k-epsilon / composite wall-flux model.
++"""NACA0012 PINN v4: gradient-adaptive RANS k-epsilon wall-flux model.
+ 
+ All training constraints use online geometry samples. Boundary P enforces a
+ normal-velocity condition and tangential stress; the velocity log-law is a
+ diagnostic, not a second independent tangential momentum condition.
+-All lambda weights remain exactly 1. See README.md for validation limits.
++All pointwise lambda weights remain exactly 1; the PhysicsNeMo Sym
++LRAnnealing aggregator adapts per-loss weights from parameter gradients.
++See README.md for validation limits.
+ """
+ import numpy as np
+@@ -88,4 +90,14 @@
+     if stage not in ('initialize', 'mixed', 'physics'):
+         raise ValueError('stage must be initialize, mixed or physics')
++    # Reject accidental fallback to a static sum (or a misconfigured
++    # aggregator), including in graph-only preflight runs.
++    if str(OmegaConf.select(cfg, 'loss._target_', default='')) != (
++        'physicsnemo.sym.loss.aggregator.LRAnnealing'
++    ):
++        raise ValueError('version4 requires loss=lr_annealing')
++    if int(OmegaConf.select(cfg, 'loss.update_freq', default=0)) < 1:
++        raise ValueError('loss.update_freq must be >= 1')
++    if not (0 < float(OmegaConf.select(cfg, 'loss.alpha', default=0)) <= 1):
++        raise ValueError('require 0 < loss.alpha <= 1')
+     yplus_min = float(OmegaConf.select(cfg, 'custom.yplus_min', default=30.0))
+     yplus_max = float(OmegaConf.select(cfg, 'custom.yplus_max', default=300.0))
+@@ -401,6 +413,14 @@
+         inferencer_id += 1
+ 
+-    for _ in range(inference_sets):
+-        add_inferencer()
++     
++    add_inferencer()
++    rng = np.random.default_rng(42)
++    for _ in range(1):
++        add_inferencer(
++            alpha_inference=rng.uniform(0.0,0.0),
++            camber_inference=rng.uniform(0.0,0.0),
++            thickness_inference=rng.uniform(0.12,0.12),
++        )
++
+ 
+     # Dedicated P-point diagnostics. PointwiseInferencer evaluates under
+@@ -442,5 +462,7 @@
+     ))
+ 
+-    print(f'All lambda weights exactly 1; phase={stage}; '
++    print(f'Pointwise lambda weights = 1; gradient-adaptive '
++          f'LRAnnealing(update_freq={cfg.loss.update_freq}, '
++          f'alpha={cfg.loss.alpha}, reference={cfg.loss.ref_key}); phase={stage}; '
+           f'k_in={k_in:.5e}; ep_in={ep_in:.5e}')
+     # Ignore samples used to discover graph keys during construction.
+@@ -460,2 +482,3 @@
+ if __name__ == '__main__':
+     run()
++
+--- M10/conf/config.yaml
++++ M11/conf/config.yaml
+@@ -6,5 +6,5 @@
+   - optimizer: adam
+   - scheduler: tf_exponential_lr
+-  - loss: sum
++  - loss: lr_annealing
+   - _self_
+ 
+@@ -16,4 +16,12 @@
+   preflight_only: false # Construct graphs/samplers and exit without training.
+   resample_interval_steps: 1000 # Refresh each constraint's collocation batch when inferencers are recorded.
++# Wang-Teng-Perdikaris gradient-statistics loss adaptation, built into
++# PhysicsNeMo Sym. The reference inlet_u exists in all three stages.
++# This is NOT the learning-rate scheduler below.
++loss:
++  update_freq: 100
++  alpha: 0.01
++  ref_key: null
++  eps: 1.0e-8
+ jit: false
+ cuda_graphs: false
+@@ -23,5 +31,5 @@
+ optimizer:
+   lr: 1.0e-4
+-network_dir: network_checkpoint_ls_v2
++network_dir: network_checkpoint_version4
+ initialization_network_dir: ''
+ save_filetypes: "vtp"

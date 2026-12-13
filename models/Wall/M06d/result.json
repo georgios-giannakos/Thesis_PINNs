@@ -1,0 +1,45 @@
+{
+  "key": "M06d",
+  "index": 19,
+  "path": "models/Wall/M06d",
+  "source": "giannakos/old/0012_0deg/ke_wf/ree6_22D",
+  "entry": "airfoil_ke_wf.py",
+  "group": "Wall",
+  "title": "22D · tangential velocity enforcement",
+  "previous": "models/Wall/M06c",
+  "reason": "Tighten the tangential wall constraint and continuity weighting. The custom sampling window changes too, so differences in pressure loads cannot be attributed to the wall penalty alone.",
+  "reynolds": 1000000,
+  "force": {
+    "CD_pressure_polygon": 0.017338573379785838,
+    "CL_pressure_polygon": 0.036048825348011015,
+    "speed_rms": 0.40206074714660645,
+    "nonfinite": 0,
+    "step_from_path": null,
+    "p_inf_upstream_mean": null
+  },
+  "history": {
+    "k": "inferencers3/250626_0deg_backup_BONUS/ke_wf/ree6_22D",
+    "step": "143000",
+    "cd": "0.017432915065498465",
+    "cl": "-0.035841293807696926",
+    "cdp": "0.01737632336195804",
+    "cdv": "0.000056591703540424595",
+    "frac": "0.32462559088826975",
+    "wf_Cd": "0.01988315226340808",
+    "wf_Cl": "0.036187880159005675",
+    "wf_visc_pct": "12.132094018155328",
+    "ref": "0.0065",
+    "method": "Sandia Table 2, Eppler"
+  },
+  "source_hashes": {
+    "airfoil_ke_wf.py": "809b133c0b100e83b5d0c3b9a2d1560c685fe034b4548c0c3890fb3647a34e79",
+    "custom_aggregator.py": "857406fd10f5b5eda18d2f13012cdaf9edeb79a9f209f21dde951191c256b39c",
+    "custom_airfoil_geometry.py": "5b0cab3b225eb6543413cf42b3d576b62e9bbdc5fc7f3283704fe309ad0c5613",
+    "custom_k_ep_ls.py": "858bf9c9a4fbfaae1408b0845fa7970849eca7c97f20f53dc334004248cb5415",
+    "conf/config.yaml": "743418cbc7faba9759828d349152149e45d599494b6c106de9f6daac45296b74",
+    "conf/loss/custom-aggregator.yaml": "552cf142817688ba4eb88dc8ea00b01866b1f19a69393e49e9b56e43effcd481"
+  },
+  "snapshot": "outputs/airfoil_ke_wf/network_checkpoint/inferencers/near_field_1.vtp",
+  "loss_rows": 1441,
+  "monitors": 0
+}

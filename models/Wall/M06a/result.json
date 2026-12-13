@@ -1,0 +1,45 @@
+{
+  "key": "M06a",
+  "index": 16,
+  "path": "models/Wall/M06a",
+  "source": "giannakos/old/0012_0deg/ke_wf/ree6",
+  "entry": "airfoil_ke_wf.py",
+  "group": "Wall",
+  "title": "Early wall-law implementation",
+  "previous": "models/RANS/M03",
+  "reason": "Replace direct wall resolution with an equilibrium relation. Supplying a wall distance to the equations does not itself move the sampled coordinates into the fluid. This makes the wall-law evaluation height a central uncertainty.",
+  "reynolds": 1000000,
+  "force": {
+    "CD_pressure_polygon": 0.005663815963934232,
+    "CL_pressure_polygon": 0.032503267667379876,
+    "speed_rms": 0.012742388993501663,
+    "nonfinite": 0,
+    "step_from_path": null,
+    "p_inf_upstream_mean": null
+  },
+  "history": {
+    "k": "inferencers3/250626_0deg_backup_BONUS/ke_wf/ree6 std wf",
+    "step": "202000",
+    "cd": "0.005777118822056118",
+    "cl": "-0.03235480207705103",
+    "cdp": "0.00558823745474664",
+    "cdv": "0.00018888136730947798",
+    "frac": "3.269473471592086",
+    "wf_Cd": "0.005773811158562422",
+    "wf_Cl": "0.032627665282571786",
+    "wf_visc_pct": "0.19494316250284097",
+    "ref": "0.0065",
+    "method": "Sandia Table 2, Eppler"
+  },
+  "source_hashes": {
+    "airfoil_ke_wf.py": "dc09e7961a03ebb84a6a83bb0085bffd3236874d3be314a4971e856ccce9a113",
+    "custom_aggregator.py": "46ab2b3b99152e38076db37c3598c2ec7a2d206eaa77997c4ffd2074f8f75a6c",
+    "custom_airfoil_geometry.py": "5b0cab3b225eb6543413cf42b3d576b62e9bbdc5fc7f3283704fe309ad0c5613",
+    "custom_k_ep.py": "128418756864b25019c4d472c65aa082744a178ebc44b2f7010ebfd1c145f2db",
+    "conf/config.yaml": "9e3946192b81b2018b9f7c2eb9139301bcb577ec23374d0366c743a0c42fdd6b",
+    "conf/loss/custom-aggregator.yaml": "552cf142817688ba4eb88dc8ea00b01866b1f19a69393e49e9b56e43effcd481"
+  },
+  "snapshot": "outputs/airfoil_ke_wf/network_checkpoint/inferencers/near_field_1.vtp",
+  "loss_rows": 10001,
+  "monitors": 0
+}

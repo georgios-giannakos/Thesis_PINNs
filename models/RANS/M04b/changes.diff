@@ -1,0 +1,74 @@
+--- M04a/airfoil_ke.py
++++ M04b/airfoil_ke.py
+@@ -201,10 +201,4 @@
+         outvar={"u": 0, "v": 0, "k": 0},
+         batch_size=cfg.batch_size.airfoil,
+-        lambda_weighting={
+-        "u": 50,  # Hard no-slip weight
+-        "v": 50,
+-        "k": 10,
+-        "ep": 10
+-    },
+         parameterization=parameterization,
+     )
+@@ -244,9 +238,9 @@
+         batch_size=cfg.batch_size.interior_near_field,
+         lambda_weighting={
+-            "continuity": Max(2.0, 10.0 - 200.0 * (Symbol("sdf") ** 2)),
+-            "momentum_x": Max(2.0, 10.0 - 200.0 * (Symbol("sdf") ** 2)),
+-            "momentum_y": Max(2.0, 10.0 - 200.0 * (Symbol("sdf") ** 2)),
+-            "k_equation": Max(2.0, 10.0 - 200.0 * (Symbol("sdf") ** 2)),
+-            "ep_equation": Max(2.0, 10.0 - 200.0 * (Symbol("sdf") ** 2)),
++            "continuity": 2 * Max(Symbol("sdf"), 0),
++            "momentum_x": 2 * Max(Symbol("sdf"), 0),
++            "momentum_y": 2 * Max(Symbol("sdf"), 0),
++            "k_equation": 2 * Max(Symbol("sdf"), 0),
++            "ep_equation": 2 * Max(Symbol("sdf"), 0),
+         },
+         parameterization=parameterization,
+--- M04a/conf/config.yaml
++++ M04b/conf/config.yaml
+@@ -1,7 +1,7 @@
+ defaults:
+   - physicsnemo_default
+-  - optimizer: adam
++  - optimizer: bfgs          # Αλλάζουμε τον optimizer
+   - scheduler: tf_exponential_lr
+-  - loss: custom-aggregator  # Εδώ καλείς πλέον τον aggregator
++  - loss: custom-aggregator
+   - _self_
+ 
+@@ -16,15 +16,18 @@
+     weight_norm: true
+ 
++optimizer:
++  lr: 1.0                     # O L-BFGS δουλεύει καλύτερα με learning rate 1.0 (το ρυθμίζει εσωτερικά)
++  max_iter: 10000              # Τα 2000 εσωτερικά iterations (closures) ανά step
++    #  line_search_fn: 'strong_wolfe'
++  history_size: 20
++
+ scheduler:
+-  decay_rate: 0.95
+-  decay_steps: 8000
+-
+-optimizer:
+-  lr: 1e-4
++  decay_rate: 1.0                    # Βάζουμε 1.0 ώστε το learning rate να παραμένει σταθερό
++  decay_steps: 10000
+ 
+ training:
+   rec_results_freq: 1000
+   rec_constraint_freq: 10000
+-  max_steps: 400000
++  max_steps: 201000
+ 
+ batch_size:
+@@ -33,6 +36,6 @@
+   top_bot: 640
+   airfoil: 512
+-  interior_far_field: 6000
+-  interior_near_field: 7000
++  interior_far_field: 3000
++  interior_near_field: 3500
+ 
+ cuda_graphs: False

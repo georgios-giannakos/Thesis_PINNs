@@ -1,0 +1,4 @@
+role,file,sha256
+near,giannakos/old/0012_0deg/ke/k_e_ree7/outputs/airfoil_ke/inferencers/near_field_1.vtp,8d2308891a2bf2b266afc357c300ce5ee8a6d6b67ebec8b819231573d1e85a7e
+far,giannakos/old/0012_0deg/ke/k_e_ree7/outputs/airfoil_ke/inferencers/far_field_1.vtp,a1551acbdc85df32c2dfaff2613311cdb4bb9bf1930d64633d01124fe1982b99
+boundary,giannakos/old/0012_0deg/ke/k_e_ree7/outputs/airfoil_ke/inferencers/boundary_1.vtp,ab4a74d8f437765ed675dab5249fee13d55cd70a3add12bbdd8d8a37431909b3

@@ -1,0 +1,67 @@
+--- M06b/airfoil_ke_wf.py
++++ M06c/airfoil_ke_wf.py
+@@ -238,5 +238,5 @@
+         geometry=inlet_geom,
+         outvar={"u": u_inlet, "v": 0, "k": k_inlet_val, "ep": ep_inlet_val},
+-        lambda_weighting={"u": 10, "v": 10, "k": 1, "ep": 1},
++        lambda_weighting={"u": 1000, "v": 100, "k": 10, "ep": 1},
+         batch_size=cfg.batch_size.inlet,
+         parameterization=parameterization,
+@@ -249,5 +249,5 @@
+         geometry=outlet_geom,
+         outvar={"p": 0},
+-        lambda_weighting={"p": 10},
++        lambda_weighting={"p":1},
+         batch_size=cfg.batch_size.outlet,
+         parameterization=parameterization,
+@@ -260,4 +260,5 @@
+         geometry=channel,
+         outvar={"u": u_inlet, "v": 0, "k": k_inlet_val, "ep": ep_inlet_val},
++        lambda_weighting={"u": 1000, "v": 100, "k": 10, "ep": 1},
+         batch_size=cfg.batch_size.top_bot,
+         parameterization=parameterization,
+@@ -340,9 +341,9 @@
+         batch_size=cfg.batch_size.interior_near_field,
+         lambda_weighting={
+-            "continuity": 100 * Max(Symbol("sdf"), 0),
+-            "momentum_x": 1000 * Max(Symbol("sdf"), 0),
+-            "momentum_y": 1000 * Max(Symbol("sdf"), 0),
+-            "k_equation": 10 * Max(Symbol("sdf"), 0),
+-            "ep_equation": 1 * Max(Symbol("sdf"), 0),
++            "continuity": 2 * 100 * Max(Symbol("sdf"), 0),
++            "momentum_x": 2 * 1000 * Max(Symbol("sdf"), 0),
++            "momentum_y": 2 * 1000 * Max(Symbol("sdf"), 0),
++            "k_equation": 2 * 10 * Max(Symbol("sdf"), 0),
++            "ep_equation": 2 * 1 * Max(Symbol("sdf"), 0),
+         },
+         parameterization=parameterization,
+--- M06b/conf/config.yaml
++++ M06c/conf/config.yaml
+@@ -18,6 +18,6 @@
+   - physicsnemo_default
+   - arch:
+-      - fourier
+-      - fully_connected
++    - fully_connected
++    - fourier
+   - optimizer : adam
+   - scheduler : tf_exponential_lr
+@@ -31,5 +31,4 @@
+ 
+ network_dir : "network_checkpoint"
+-initialization_network_dir : "../u_tau_lookup/network_checkpoint/"
+ save_filetypes : "vtk,npz,vtp"
+ 
+@@ -54,2 +53,12 @@
+   interior_far_field: 7000
+   interior_near_field: 7000
++
++arch:
++  fully_connected:
++    layer_size: 512
++    nr_layers: 6
++  fourier:
++    layer_size: 512
++    nr_layers: 6
++    frequencies: ["axis", [0, 1, 2, 3, 4]]
++    frequencies_params: ["axis", [0, 1, 2, 3, 4]]

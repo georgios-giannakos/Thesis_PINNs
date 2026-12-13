@@ -1,0 +1,32 @@
+{
+  "key": "M03C",
+  "index": 34,
+  "path": "models/RANS/M03C",
+  "source": "giannakos/old/k_e_std_correct/PINNs_corrected/models/Ver1/k-epsilon",
+  "entry": "airfoil_ke_corrected.py",
+  "group": "RANS",
+  "title": "Corrected Ver1 · legacy geometry",
+  "previous": "models/RANS/M03",
+  "reason": "Revisit the k–ε equations and positivity treatment. The seven nominally identical exports reveal a separate geometry problem. Between 7 and 15 of 512 boundary points per set lie inside the solid at tolerance 10⁻⁵. Sample-mean near-field νₜ/ν ranges from 958.5 to 995.0. The exact generating revision and training step remain unresolved.",
+  "reynolds": 1000000,
+  "force": {
+    "CD_pressure_polygon": 0.0022382468528281416,
+    "CL_pressure_polygon": 0.010754600501447081,
+    "speed_rms": 0.0012673306046053767,
+    "nonfinite": 0,
+    "step_from_path": null,
+    "p_inf_upstream_mean": null
+  },
+  "history": null,
+  "source_hashes": {
+    "airfoil_ke_corrected.py": "bc515a16a4aaea22bfdc9e52c5c2a1ca9d338b87bd09e6ff9b396ac264fc8bae",
+    "custom_aggregator.py": "46ab2b3b99152e38076db37c3598c2ec7a2d206eaa77997c4ffd2074f8f75a6c",
+    "custom_airfoil_geometry_corrected.py": "cde73d31d5fced049455443f335811cf5b1d408eb767189604bd66d8cbdf67be",
+    "custom_k_ep_corrected.py": "0c0087810df4dd36305328fd166c2f29a38746a0b22480ed8841baad552c15e6",
+    "conf/config.yaml": "df0ffdad7a52b4ba8fa3383de6c72c2b051423204e52004be3890c3cea44fb7a",
+    "conf/loss/custom-aggregator.yaml": "75154b255a85112fb80a89f2524345d24e3ad8ff8396da2ca01e846756268541"
+  },
+  "snapshot": "outputs/airfoil_ke_corrected/inferencers/near_field_1.vtp",
+  "loss_rows": 4001,
+  "monitors": 0
+}

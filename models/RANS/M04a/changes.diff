@@ -1,0 +1,28 @@
+--- M03/airfoil_ke.py
++++ M04a/airfoil_ke.py
+@@ -201,4 +201,10 @@
+         outvar={"u": 0, "v": 0, "k": 0},
+         batch_size=cfg.batch_size.airfoil,
++        lambda_weighting={
++        "u": 50,  # Hard no-slip weight
++        "v": 50,
++        "k": 10,
++        "ep": 10
++    },
+         parameterization=parameterization,
+     )
+@@ -238,9 +244,9 @@
+         batch_size=cfg.batch_size.interior_near_field,
+         lambda_weighting={
+-            "continuity": 2 * Max(Symbol("sdf"), 0),
+-            "momentum_x": 2 * Max(Symbol("sdf"), 0),
+-            "momentum_y": 2 * Max(Symbol("sdf"), 0),
+-            "k_equation": 2 * Max(Symbol("sdf"), 0),
+-            "ep_equation": 2 * Max(Symbol("sdf"), 0),
++            "continuity": Max(2.0, 10.0 - 200.0 * (Symbol("sdf") ** 2)),
++            "momentum_x": Max(2.0, 10.0 - 200.0 * (Symbol("sdf") ** 2)),
++            "momentum_y": Max(2.0, 10.0 - 200.0 * (Symbol("sdf") ** 2)),
++            "k_equation": Max(2.0, 10.0 - 200.0 * (Symbol("sdf") ** 2)),
++            "ep_equation": Max(2.0, 10.0 - 200.0 * (Symbol("sdf") ** 2)),
+         },
+         parameterization=parameterization,
