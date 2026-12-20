@@ -20,7 +20,7 @@ How much can a predicted drag coefficient tell us about the flow around an airfo
 
 ## Study map
 
-The 40 cases cover 39 local source directories with saved predictions or constraint results. Two wall-monitor runs share an implementation directory. Each page links the solver, base configuration, numerical evidence, field plots and comparison with a related case. Folder suffixes distinguish archived variants within a study family. The links follow the scientific questions. Exact historical ancestry is uncertain for some branches.
+The 41 cases with recorded outputs cover 40 local source directories with saved predictions or constraint results. Two wall-monitor runs share an implementation directory. Each page links the solver, base configuration, numerical evidence, field plots and comparison with a related case. Folder suffixes distinguish archived variants within a study family. The links follow the scientific questions. Exact historical ancestry is uncertain for some branches.
 
 ~~~mermaid
 flowchart LR
@@ -29,6 +29,7 @@ flowchart LR
   W --> O["M08–11 · offset and y⁺"]
   K --> C["M03C · corrected Ver1"]
   C --> T["M12 · TMR geometry"]
+  T --> W13["M13 · offset wall function"]
   T --> D["M15–17 · enlarged domain"]
 ~~~
 
@@ -93,6 +94,7 @@ flowchart LR
 | Case | Research question or change | Re | Saved evidence |
 |---|---|---|---|
 | [M12](models/TMR/M12/README.md) | Sharp trailing edge · compact domain | 6,000,000 | Step 500000 |
+| [M13](models/TMR/M13/README.md) | Offset wall function · compact domain | 6,000,000 | Reported step 100000 · constraints |
 | [M15](models/TMR/M15/README.md) | Large domain · adaptive sampling | 6,000,000 | Step 0 |
 | [M16](models/TMR/M16/README.md) | Large domain · scaled turbulence | 6,000,000 | Step 50000 |
 | [M17](models/TMR/M17/README.md) | Large domain · regional mean loss | 6,000,000 | Step 50000 |
@@ -111,6 +113,6 @@ python tools/plot_fields.py --archive PATH --check-only
 python tools/plot_fields.py --archive PATH --case M03C --output reproduced
 ~~~
 
-The verifier checks the historical drag decompositions and recomputes the two-sided pressure and skin-friction errors for M12, M16 and M17 from the published CSV files. The archive check reads 6,210,000 field values. It includes the failed M04b export, where all 200,000 values are nonfinite.
+The verifier checks the historical drag decompositions and recomputes the two-sided pressure and skin-friction errors for M12, M16 and M17 from the published CSV files. The archive check reads 6,275,000 field values. It includes the failed M04b export, where all 200,000 values are nonfinite.
 
-Source lineage and documentation conventions follow [PINNs_old_testing](https://github.com/georgios-giannakos/PINNs_old_testing) and [PINNs-for-turbulent-aerodynamics](https://github.com/georgios-giannakos/PINNs-for-turbulent-aerodynamics). The local research archive supplies the solver files and all displayed PINN results. NVIDIA-derived files retain their headers. See [Apache 2.0 terms](LICENSE-APACHE-2.0).
+Source lineage and documentation conventions follow [PINNs_old_testing](https://github.com/georgios-giannakos/PINNs_old_testing) and [PINNs-for-turbulent-aerodynamics](https://github.com/georgios-giannakos/PINNs-for-turbulent-aerodynamics). The M13 page identifies its pinned solver revision and separately supplied constraint exports. The local research archive supplies the earlier cases. NVIDIA-derived files retain their headers. See [Apache 2.0 terms](LICENSE-APACHE-2.0).

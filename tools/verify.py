@@ -62,7 +62,7 @@ def verify(archive):
                     require(lo <= mean <= hi and math.isfinite(rms) and abs(mean) <= rms + 1e-12, row)
                 else:
                     require(not row["mean"] and not row["rms"], row)
-    require(len(cases) == 40, "Expected 40 cases")
+    require(len(cases) == 41, "Expected 41 cases")
     for filename in ("matrix", "forces"):
         table = rows(ROOT / "results" / (filename + ".csv"))
         require(len(table) == len(cases) and set(cases) == {row["case"] for row in table}, filename)

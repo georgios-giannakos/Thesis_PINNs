@@ -53,8 +53,13 @@ def gallery(r, a, output):
     cols=[x for x in ('u','v','p','k','ep') if 'near_'+x in a]
     names={'u':'u / U∞','v':'v / U∞','p':'p*','k':'k / U∞²','ep':'ε c / U∞³'}
     fig,ax=plt.subplots(2,len(cols),figsize=(3.05*len(cols),5.95),layout='constrained')
-    name='constraint points' if key in ['M09u','M10','M11'] else 'near inference and far constraints' if key=='M08a' else 'inference points'
-    fig.suptitle(key+'    ·    '+name+'    /    '+('step '+str(r['force']['step_from_path']) if r['group']=='TMR' else 'archived sample'),fontsize=13,fontweight='bold')
+    name='constraint points' if key in ['M09u','M10','M11','M13'] else 'near inference and far constraints' if key=='M08a' else 'inference points'
+    label = 'archived sample'
+    if 'reported_step' in r:
+        label = f"reported step {r['reported_step']:,}"
+    elif r['group'] == 'TMR':
+        label = 'step ' + str(r['force']['step_from_path'])
+    fig.suptitle(key+'    ·    '+name+'    /    '+label,fontsize=13,fontweight='bold')
     for j,z in enumerate(['near','far']):
         x,y=a[z+'_x'],a[z+'_y']
         for k,var in enumerate(cols):
