@@ -1,0 +1,58 @@
+--- M12/src/airfoil_ke_corrected.py
++++ M12b/src/airfoil_ke_corrected.py
+@@ -18,7 +18,7 @@
+ import torch.nn as nn
+ import torch.nn.functional as F
+ from math import log as math_log
+-from sympy import Symbol, Or, Max
++from sympy import Symbol, Or
+ 
+ import physicsnemo.sym
+ from physicsnemo.sym.key import Key
+@@ -301,20 +301,18 @@
+     )
+     domain.add_constraint(interior_far_field, "interior_far_field")
+ 
+-    # Restore the ORIGINAL near-field SDF residual weighting from k_e_ree6.
+-    # In the absence of near-wall treatment, reduce standard k-epsilon PDE
+-    # residual enforcement as SDF approaches the solid airfoil.
++    # M12b uses unit PDE weights throughout the near field. Geometry and area weights still apply.
+     interior_near_field = PointwiseInteriorConstraint(
+         nodes=nodes,
+         geometry=cached("interior_near_field", volume_near_field),
+         outvar={"continuity": 0, "momentum_x": 0, "momentum_y": 0, "k_equation": 0, "ep_equation": 0},
+         batch_size=cfg.batch_size.interior_near_field,
+         lambda_weighting={
+-            "continuity": 2 * Max(Symbol("sdf"), 0),
+-            "momentum_x": 2 * Max(Symbol("sdf"), 0),
+-            "momentum_y": 2 * Max(Symbol("sdf"), 0),
+-            "k_equation": 2 * Max(Symbol("sdf"), 0),
+-            "ep_equation": 2 * Max(Symbol("sdf"), 0),
++            "continuity": 1.0,
++            "momentum_x": 1.0,
++            "momentum_y": 1.0,
++            "k_equation": 1.0,
++            "ep_equation": 1.0,
+         },
+         fixed_dataset=False,
+         num_workers=0,
+--- M12/src/conf/config.yaml
++++ M12b/src/conf/config.yaml
+@@ -24,7 +24,7 @@
+   rec_results_freq: 1000
+   rec_inference_freq: 1000
+   rec_constraint_freq: 10000
+-  max_steps: 1000000
++  max_steps: 500000
+ batch_size:
+   inlet: 640
+   outlet: 640
+@@ -34,7 +34,7 @@
+   interior_near_field: 7000
+ cuda_graphs: false
+ jit: false
+-network_dir: network_checkpoint_ke_noslip
++network_dir: network_checkpoint_ke_noslip_m12b
+ custom:
+   reynolds_number: 6000000.0
+   resample_interval_steps: 1000
