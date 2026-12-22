@@ -30,6 +30,8 @@ flowchart LR
   K --> C["M03C · corrected Ver1"]
   C --> T["M12 · TMR geometry"]
   T --> B12["M12b · uniform near-field weights"]
+  T --> C12["M12C · relative turbulence BCs"]
+  C12 --> D12["M12D · shifted softplus and adaptive PDE weights"]
   T --> W13["M13 · offset wall function"]
   T --> D["M15–17 · enlarged domain"]
 ~~~
@@ -97,6 +99,7 @@ flowchart LR
 | [M12](models/TMR/M12/README.md) | Sharp trailing edge · compact domain | 6,000,000 | Step 500000 |
 | [M12b](models/TMR/M12b/README.md) | Uniform near-field PDE weights | 6,000,000 | Training setup · results pending |
 | [M12C](models/TMR/M12C/README.md) | Relative free-stream turbulence residuals | 6,000,000 | Training setup · results pending |
+| [M12D](models/TMR/M12D/README.md) | Shifted softplus and adaptive turbulence PDE weights | 6,000,000 | Training setup · results pending |
 | [M13](models/TMR/M13/README.md) | Offset wall function · compact domain | 6,000,000 | Reported step 100000 · constraints |
 | [M15](models/TMR/M15/README.md) | Large domain · adaptive sampling | 6,000,000 | Step 0 |
 | [M16](models/TMR/M16/README.md) | Large domain · scaled turbulence | 6,000,000 | Step 50000 |
