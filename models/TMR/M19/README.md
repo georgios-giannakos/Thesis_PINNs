@@ -25,6 +25,16 @@ Comparison case · [M18](../M18/README.md)
 
 Both runs use the same solver entry point. M19 enables loss annealing in the aggregator with automatic reference selection.
 
+## Flow fields at 128,000 steps
+
+![M19 speed, pressure, turbulent kinetic energy and dissipation at step 128000](fields_128000.png)
+
+**Failure analysis.** The median speed in the off-wall sample was only 0.419% of the freestream speed. Both k and ε approach their floor in a long downstream band. The more moderate viscosity ratios reported at 100,000 steps did not translate into a credible flow around the airfoil at this later export.
+
+The median uses 535 raw near-field points with 0.1 < x/c < 0.9 and 0.10 < |y/c| < 0.25. The maps linearly interpolate near, far and wall samples from the VTP export. Pressure uses a separate scale for each model. The turbulence panels show base-10 logarithms. Outer-edge shapes are sensitive to sparse sampling.
+
+The optimizer step and the near, far and wall diagnostic extrema agree with this export. The 100,000-step comparison below uses the independent history records.
+
 ## What the archive shows
 
 ### Training history

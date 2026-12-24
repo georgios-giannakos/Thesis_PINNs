@@ -25,6 +25,16 @@ Comparison case · [M17](../M17/README.md)
 
 At 100,000 steps, [M17](../M17/README.md#training-results-at-100000-steps) has a near-field continuity RMS of 0.000732 and an x-momentum RMS of 0.0002661. M18 lowers the former by 32.8% but increases the latter by 20.3%. The far-field maximum νₜ/ν rises from 823,780 to 981,492. The matched step removes the difference in training budget, although each configuration is represented by a single run.
 
+## Flow fields at 200,000 steps
+
+![M18 speed, pressure, turbulent kinetic energy and dissipation at step 200000](fields_200000.png)
+
+**Failure analysis.** The median speed in the off-wall sample reached only 12.0% of the freestream speed. Surface pressure varied by just 3.00e-5 in model units. The extensive low-ε regions above and below the airfoil coincide with a broader failure to recover the outer flow.
+
+The median uses 535 raw near-field points with 0.1 < x/c < 0.9 and 0.10 < |y/c| < 0.25. The maps linearly interpolate near, far and wall samples from the VTP export. Pressure uses a separate scale for each model. The turbulence panels show base-10 logarithms. Outer-edge shapes are sensitive to sparse sampling.
+
+The optimizer step and the near, far and wall diagnostic extrema agree with this export. The 100,000-step comparison below uses the independent history records.
+
 ## What the archive shows
 
 ### Training history
