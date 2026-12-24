@@ -22,7 +22,7 @@ How much can a predicted drag coefficient tell us about the flow around an airfo
 
 The 41 cases in the field and constraint archive cover 40 local source directories with saved predictions or constraint results. Two wall-monitor runs share an implementation directory. Each of those pages links the solver, base configuration, numerical evidence, field plots and comparison with a related case. Folder suffixes distinguish archived variants within a study family. The links follow the scientific questions. Exact historical ancestry is uncertain for some branches.
 
-Two additional cases, [M18](models/TMR/M18/README.md) and [M19](models/TMR/M19/README.md), compare training diagnostics at 100,000 steps. The peak far-field νₜ/ν falls from 981,492 to 18.30 with annealing, while mean near-field k remains close to 1e-12 in both runs. These cases are separate from the 41-case field tables because the archives lack spatial exports tied to that step.
+Two additional cases, [M18](models/TMR/M18/README.md) and [M19](models/TMR/M19/README.md), extend the comparison with M17 to 100,000 steps using training diagnostics. The peak far-field νₜ/ν falls from 981,492 to 18.30 with annealing, while mean near-field k remains close to 1e-12 in both runs. These cases are separate from the 41-case field tables because the archives lack spatial exports tied to that step.
 
 ~~~mermaid
 flowchart LR
@@ -107,7 +107,7 @@ flowchart LR
 | [M13](models/TMR/M13/README.md) | Offset wall function · compact domain | 6,000,000 | Reported step 100000 · constraints |
 | [M15](models/TMR/M15/README.md) | Large domain · adaptive sampling | 6,000,000 | Step 0 |
 | [M16](models/TMR/M16/README.md) | Large domain · scaled turbulence | 6,000,000 | Step 50000 |
-| [M17](models/TMR/M17/README.md) | Large domain · regional mean loss | 6,000,000 | Step 50000 |
+| [M17](models/TMR/M17/README.md) | Large domain · regional mean loss | 6,000,000 | Field at 50,000 · [diagnostics at 100,000](models/TMR/M17/README.md#training-results-at-100000-steps) |
 | [M18](models/TMR/M18/README.md) | Large domain · Voronoi weighting | 6,000,000 | Step 100000 · diagnostics |
 | [M19](models/TMR/M19/README.md) | Voronoi weighting · loss annealing | 6,000,000 | Step 100000 · diagnostics |
 

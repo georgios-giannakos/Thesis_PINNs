@@ -21,9 +21,9 @@ Comparison case · [M17](../M17/README.md)
 | Near / far batch | 7,000 / 6,000 | 7,000 / 6,000 |
 | Interior quadrature | Graded sampling cells | Voronoi |
 | Adaptive loss weights | Off | Off |
-| Evidence used | 50,000-step field | 100,000-step diagnostics |
+| Evidence used | 100,000-step diagnostics | 100,000-step diagnostics |
 
-M17 provides the implementation baseline. Its published field is from an earlier step, so the difference between M17 and M18 cannot be attributed to quadrature alone.
+At 100,000 steps, [M17](../M17/README.md#training-results-at-100000-steps) has a near-field continuity RMS of 0.000732 and an x-momentum RMS of 0.0002661. M18 lowers the former by 32.8% but increases the latter by 20.3%. The far-field maximum νₜ/ν rises from 823,780 to 981,492. The matched step removes the difference in training budget, although each configuration is represented by a single run.
 
 ## What the archive shows
 

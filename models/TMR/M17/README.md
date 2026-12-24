@@ -4,7 +4,7 @@
 
 ## Why this case was run
 
-Normalize residual contributions across regions and track gradients. At the common 50,000-step comparison, the mean diagnostic near-field speed component falls to 0.14030 and flux imbalance rises to 3.9544%. Small lift coexists with negative drag. Local residual reduction alone misses this failure.
+Normalize residual contributions across regions and track gradients. The [100,000-step diagnostics](#training-results-at-100000-steps) extend the comparison to M18 and M19. At the common 50,000-step comparison, the mean diagnostic near-field speed component falls to 0.14030 and flux imbalance rises to 3.9544%. Small lift coexists with negative drag. Local residual reduction alone misses this failure.
 
 Comparison case · [M16 — Large domain · scaled turbulence](../../../models/TMR/M16/README.md)
 
@@ -68,7 +68,83 @@ Comparison case · [M16 — Large domain · scaled turbulence](../../../models/T
 
 The comparison follows a research question. The source and base YAML describe the available implementation. Hydra overrides, restarts and the exact code used to write an unversioned field can differ.
 
-## What the archive shows
+## Training results at 100,000 steps
+
+**The near-field continuity error decreased, but turbulent transport remained weak near the airfoil.** At 100,000 steps the mean near-field k was 6.459e-12, about 4.3 millionths of its inlet mean. The largest sampled near-field νₜ/ν was only 0.003082. In the far field the same ratio reached 823,780.
+
+### Training history
+
+| Step | Near continuity RMS | Near mean k | Far max νₜ/ν | Far ε equation RMS |
+|---|---|---|---|---|
+| 10,000 | 0.0004056 | 1.5e-06 | 10.01 | 0.1556 |
+| 25,000 | 0.07813 | 6.398e-08 | 48.64 | 0.07394 |
+| 50,000 (first) | 0.002129 | 7.392e-11 | 6.347e+05 | 0.0122 |
+| 50,000 (second) | 0.002182 | 7.396e-11 | 6.655e+05 | 0.01149 |
+| 75,000 | 0.001064 | 5.138e-12 | 7.444e+05 | 0.009443 |
+| 90,000 | 0.0009661 | 4.669e-12 | 7.265e+05 | 0.008395 |
+| 100,000 | 0.000732 | 6.459e-12 | 8.238e+05 | 0.01145 |
+
+Both records at 50,000 are shown in file order. Relative to either record, near-field continuity RMS fell by about two thirds by 100,000. Far-field ε transport RMS increased between 90,000 and 100,000, so the two regions did not improve together.
+
+### Equation diagnostics at 100,000 steps
+
+The near and far samples each contain 2,048 fixed diagnostic points. Each other sample contains 512 points. RMS is the unweighted point statistic. Gradient L2 is the norm of the corresponding diagnostic loss gradient over network parameters.
+
+| Equation | Near RMS | Far RMS | Near gradient L2 | Far gradient L2 |
+| --- | --- | --- | --- | --- |
+| Continuity | 0.000732 | 0.002475 | 0.0001433 | 0.0001026 |
+| x-momentum | 0.0002661 | 0.00994 | 0.0001471 | 0.0002993 |
+| y-momentum | 6.702e-05 | 0.00138 | 8.537e-06 | 0.0001793 |
+| k transport | 1.748e-05 | 0.007782 | 5.84e-06 | 0.01208 |
+| ε transport | 3.783e-05 | 0.01145 | 5.29e-05 | 0.233 |
+
+### Near and far fields
+
+Arithmetic means over sampled points can be sensitive to extreme values. The last column reports the largest sampled viscosity ratio.
+
+| Sample | Mean k | Mean ε | Mean νₜ/ν | Max νₜ/ν |
+| --- | --- | --- | --- | --- |
+| inlet | 1.5e-06 | 1.216e-07 | 9.988 | 10.08 |
+| upstream | 5.929e-07 | 4.452e-08 | 4.428 | 10.08 |
+| near | 6.459e-12 | 4.068e-12 | 6.717e-06 | 0.003082 |
+| far | 3.348e-07 | 1.655e-08 | 2660 | 8.238e+05 |
+| outlet | 6.405e-07 | 8.654e-09 | 3483 | 4.325e+04 |
+| top_bot | 1.5e-06 | 1.215e-07 | 10 | 10.06 |
+
+### Boundary residuals
+
+RMS values use the recorded boundary targets. The inlet and outer-edge turbulence errors are relative to the prescribed freestream values.
+
+| Sample | u | v | Relative k | Relative ε |
+| --- | --- | --- | --- | --- |
+| inlet | 2.04e-05 | 2.202e-05 | 0.0002349 | 0.001171 |
+| top_bot | 1.712e-05 | 3.291e-05 | 0.0002207 | 0.0006913 |
+
+At the airfoil, the RMS no-slip residuals are 0.0001918 for u and 0.000118 for v. The outlet pressure RMS is 1.517e-06.
+
+### Interpretation
+
+The inlet and top/bottom mean viscosity ratios are close to 10. Downstream, the outlet mean is 3,483 and the far-field mean is 2,660. The far-field ε gradient norm is about 19 times the k gradient norm and about 780 times the largest momentum gradient norm in that region. The gradients show a pronounced imbalance at this step. They do not establish its cause.
+
+### Matched comparison at 100,000 steps
+
+| Diagnostic | M17 · graded | M18 · Voronoi | M19 · Voronoi + annealing |
+|---|---|---|---|
+| Near continuity RMS | 0.000732 | 0.0004918 | 0.0001113 |
+| Near x-momentum RMS | 0.0002661 | 0.0003202 | 0.0001545 |
+| Near mean k | 6.459e-12 | 1.240e-12 | 1.198e-12 |
+| Far max νₜ/ν | 823,780 | 981,492 | 18.30 |
+| Wall u RMS | 0.0001918 | 0.0002580 | 0.002225 |
+
+[M18](../M18/README.md) reduces near-field continuity RMS by 32.8% relative to M17, while x-momentum RMS rises by 20.3%. [M19](../M19/README.md) has the smallest near-field continuity residual and far-field viscosity peak, but its streamwise wall error is about 11.6 times that of M17. All three have near-field mean k below 1e-11.
+
+### Evidence and limits
+
+In `network_checkpoint_ke_20c_v3_graded.zip`, each of `diagnostics_history.jsonl`, `gradient_history.jsonl` and `sampling_history.jsonl` has exactly one record with `step == 100000`. The sampler reports epoch 100 and mode `graded`. The tables use the recorded residual RMS, field means and maxima, and per-equation gradient L2 norms.
+
+The optimizer checkpoint records step 142,000. The k, ε and νₜ/ν maxima in the near, far and wall VTP files match the 142,000-step diagnostics and differ from those at 100,000. There is no separate spatial export for step 100,000 in this archive. Pressure, skin friction, lift, drag and net mass flux cannot be inferred from these summary statistics.
+
+## Archived flow field at 50,000 steps
 
 | Step | CD,p | CD,v | CD | CL | Cp RMSE | Cf RMSE | Median Cf ratio |
 |---|---|---|---|---|---|---|---|
@@ -96,9 +172,9 @@ Each panel uses the first and 99th percentiles of its own points. Color saturati
 | k | 7.22274e-11 | 7.00839e-10 | 3.0382e-07 | 4.84373e-07 | 0 |
 | ep | 1.89268e-11 | 1.99706e-10 | 1.75976e-08 | 2.90178e-08 | 0 |
 
-[Training log samples](loss.csv) · 491 entries across 1 log files. The highest recorded step is 50000 with loss 0.001894. Resets and duplicate log lines are retained. The loss scales depend on the objective.
+[Training log samples](loss.csv) · 491 entries across 1 log files. The highest step in this original loss CSV is 50000 with loss 0.001894. Resets and duplicate log lines are retained. The loss scales depend on the objective.
 
-## Surface and force comparisons
+## Surface and force comparisons at 50,000 steps
 
 ![Surface diagnostic for M17](surface.png)
 
